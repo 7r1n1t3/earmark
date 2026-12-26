@@ -1,11 +1,6 @@
 mod common;
 
-use std::{
-    io::Write,
-    path::PathBuf,
-    process::{Command, Output, Stdio},
-    sync::Arc,
-};
+use std::{process::Output, sync::Arc};
 
 use axum::{
     Router,
@@ -15,7 +10,7 @@ use axum::{
     routing::get,
 };
 use axum_login::AuthManagerLayerBuilder;
-use common::TestApp;
+use common::{PASSWORD, TestApp};
 use music_library::{
     auth::{self, AuthSession, AuthUser, Backend, password},
     state,
@@ -30,8 +25,6 @@ use tower_sessions::{
     session::{Id, Record},
 };
 use tower_sessions_sqlx_store::PostgresStore;
-
-const PASSWORD: &str = "correct horse battery";
 
 async fn user(db: &PgPool, email: &str) -> Uuid {
     let hash = password::hash(PASSWORD.to_owned()).await;
@@ -429,33 +422,13 @@ async fn expired_sessions_are_purged(db: PgPool) {
 }
 
 /// `create-admin email`, with `password` on a stdin that is not a terminal.
-async fn create_admin(db: &PgPool, email: &str, password: &str) -> Output {
-    let base = std::env::var("DATABASE_URL").unwrap();
-    let (server_url, _) = base.rsplit_once('/').unwrap();
-    let name = db.connect_options().get_database().unwrap().to_owned();
-    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config.example.toml");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_music-library"))
-        .args(["create-admin", email])
-        .env("APP_CONFIG", example)
-        .env("APP__DATABASE__URL", format!("{server_url}/{name}"))
-        // The example file leaves these blank.
-        .env("APP__EMAIL__PASSWORD", "x")
-        .env("APP__AUTH__SECRET_KEY", "x")
-        .env("APP__AUTH__GOOGLE__CLIENT_ID", "x")
-        .env("APP__AUTH__GOOGLE__CLIENT_SECRET", "x")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // A refused address ends the command before it reads.
-    let _ = writeln!(child.stdin.take().unwrap(), "{password}");
-    child.wait_with_output().unwrap()
+fn create_admin(db: &PgPool, email: &str, password: &str) -> Output {
+    common::cli(db, &["create-admin", email], password)
 }
 
 #[sqlx::test(migrations = false)]
 async fn create_admin_makes_an_account_that_can_sign_in(db: PgPool) {
-    let out = create_admin(&db, "Ann.Lee@x.com", PASSWORD).await;
+    let out = create_admin(&db, "Ann.Lee@x.com", PASSWORD);
     assert!(out.status.success(), "{out:?}");
     let output = format!("{out:?}");
     assert!(!output.contains(PASSWORD), "{output}");
@@ -477,7 +450,7 @@ async fn create_admin_makes_an_account_that_can_sign_in(db: PgPool) {
         ("not-an-address", PASSWORD, "email"),
         ("@x.com", PASSWORD, "email"),
     ] {
-        let out = create_admin(&app.db, email, password).await;
+        let out = create_admin(&app.db, email, password);
         assert!(!out.status.success(), "{email}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains(message), "{email}: {stderr}");

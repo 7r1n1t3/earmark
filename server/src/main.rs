@@ -9,7 +9,7 @@ use std::{
 
 use music_library::{
     app,
-    auth::password,
+    auth::{password, totp},
     config::Config,
     state::{self, AppState},
 };
@@ -30,10 +30,11 @@ async fn main() -> ExitCode {
 enum Command {
     Serve,
     CreateAdmin(String),
+    Reset2fa(String),
 }
 
 fn command() -> Result<Command, &'static str> {
-    let usage = "usage: music-library [create-admin <email>]";
+    let usage = "usage: music-library [create-admin <email> | reset-2fa <email>]";
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string().map_err(|_| usage))
@@ -41,6 +42,7 @@ fn command() -> Result<Command, &'static str> {
     match args.as_slice() {
         [] => Ok(Command::Serve),
         [command, email] if command == "create-admin" => Ok(Command::CreateAdmin(email.clone())),
+        [command, email] if command == "reset-2fa" => Ok(Command::Reset2fa(email.clone())),
         _ => Err(usage),
     }
 }
@@ -56,8 +58,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let db = database(&config.database.url)
         .await
         .map_err(|e| format!("cannot set up the database: {}", describe(&e)))?;
-    if let Command::CreateAdmin(email) = command {
-        return create_admin(&db, &email).await;
+    match command {
+        Command::Serve => {}
+        Command::CreateAdmin(email) => return create_admin(&db, &email).await,
+        Command::Reset2fa(email) => return reset_2fa(&db, &email).await,
     }
 
     tokio::spawn(purge_sessions(db.clone()));
@@ -65,7 +69,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!("listening on http://{}", listener.local_addr()?);
-    let state = AppState::new(db, config.server.public_url);
+    let state = AppState::new(db, config.server.public_url, &config.auth.secret_key);
     let router = app(state, "../web/build".as_ref());
     axum::serve(
         listener,
@@ -110,6 +114,18 @@ async fn create_admin(db: &PgPool, email: &str) -> Result<(), Box<dyn Error>> {
         _ => format!("cannot create the user: {}", describe(&e)),
     })?;
     eprintln!("created the admin {email}");
+    Ok(())
+}
+
+async fn reset_2fa(db: &PgPool, email: &str) -> Result<(), Box<dyn Error>> {
+    let email = email.trim();
+    let found = totp::reset(db, email)
+        .await
+        .map_err(|e| format!("cannot reset 2FA: {}", describe(&e)))?;
+    if !found {
+        return Err("no user with this email".into());
+    }
+    eprintln!("reset 2FA for {email}");
     Ok(())
 }
 

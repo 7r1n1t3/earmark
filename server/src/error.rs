@@ -20,7 +20,7 @@ impl IntoResponse for AppError {
 
 impl AppError {
     /// A failure that is not the client's doing: logged, and reported as such.
-    fn internal(cause: &str) -> AppError {
+    pub(crate) fn internal(cause: &str) -> AppError {
         eprintln!("internal error: {cause}");
         AppError(StatusCode::INTERNAL_SERVER_ERROR, "internal")
     }

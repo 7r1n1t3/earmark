@@ -23,7 +23,7 @@ fn web_dir(test: &str) -> PathBuf {
 fn app(web_dir: &Path) -> Router {
     let db = PgPool::connect_lazy("postgres://127.0.0.1/unused").unwrap();
     music_library::app(
-        AppState::new(db, "https://music.example.com".into()),
+        AppState::new(db, "https://music.example.com".into(), "secret"),
         web_dir,
     )
 }

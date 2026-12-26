@@ -3,18 +3,30 @@
 // Each test binary uses only part of the harness.
 #![allow(dead_code)]
 
-use std::{net::SocketAddr, path::Path};
+use std::{
+    io::Write,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use music_library::{
     app,
+    auth::password,
     state::{self, AppState},
 };
 use reqwest::{
-    Client,
+    Client, Response,
     header::{HeaderMap, HeaderValue, ORIGIN},
 };
-use sqlx::PgPool;
+use serde_json::{Value, json};
+use sqlx::{PgPool, types::Uuid};
 use tokio::net::TcpListener;
+use totp_rs::{Builder, Secret};
+
+/// The password of every account the tests make.
+pub const PASSWORD: &str = "correct horse battery";
 
 pub struct TestApp {
     pub db: PgPool,
@@ -29,7 +41,7 @@ impl TestApp {
         // No test of the harness reads the web app, so the directory may be empty.
         let web_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("web");
         // The server's public URL is the loopback address it listens on.
-        let state = AppState::new(pool.clone(), base_url.clone());
+        let state = AppState::new(pool.clone(), base_url.clone(), "test secret key");
         let router = app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>();
         // Dies with the test's runtime.
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -53,4 +65,115 @@ impl TestApp {
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base_url)
     }
+
+    /// A signed-in admin with an authenticator, `admin@x.com`. Once per test.
+    pub async fn admin(&self) -> Client {
+        self.signed_in("admin@x.com", true).await
+    }
+
+    /// A signed-in user with an authenticator. Once per address and test.
+    pub async fn member(&self, email: &str) -> Client {
+        self.signed_in(email, false).await
+    }
+
+    async fn signed_in(&self, email: &str, is_admin: bool) -> Client {
+        let user = self.user(email).await;
+        sqlx::query("UPDATE users SET is_admin = $2 WHERE id = $1")
+            .bind(user)
+            .bind(is_admin)
+            .execute(&self.db)
+            .await
+            .unwrap();
+        let client = self.client();
+        self.login(&client, email).await;
+        self.enrol(&client).await;
+        client
+    }
+
+    /// A new account with [`PASSWORD`], named after the address.
+    pub async fn user(&self, email: &str) -> Uuid {
+        let hash = password::hash(PASSWORD.to_owned()).await;
+        sqlx::query_scalar(
+            "INSERT INTO users (email, name, password_hash)
+             VALUES ($1::citext, split_part($1, '@', 1), $2) RETURNING id",
+        )
+        .bind(email)
+        .bind(hash)
+        .fetch_one(&self.db)
+        .await
+        .unwrap()
+    }
+
+    /// Gives the password, and returns what comes next.
+    pub async fn login(&self, client: &Client, email: &str) -> String {
+        let body = json!({ "email": email, "password": PASSWORD });
+        let response = self.post(client, "/api/auth/login", body).await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        body["next"].as_str().unwrap().to_owned()
+    }
+
+    /// Enrols the authenticator of a pending login, which signs it in. Returns
+    /// the secret and the recovery codes.
+    pub async fn enrol(&self, client: &Client) -> (String, Vec<String>) {
+        let response = self.post(client, "/api/auth/totp/enroll", json!({})).await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        let secret = body["secret"].as_str().unwrap().to_owned();
+        let body = json!({ "code": totp_code(&secret, now()) });
+        let response = self.post(client, "/api/auth/totp/confirm", body).await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        let codes = serde_json::from_value(body["recovery_codes"].clone()).unwrap();
+        (secret, codes)
+    }
+
+    pub async fn post(&self, client: &Client, path: &str, body: Value) -> Response {
+        client
+            .post(self.url(path))
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+    }
+}
+
+/// Seconds since the Unix epoch.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// What an authenticator holding the base32 `secret` shows at `time`.
+pub fn totp_code(secret: &str, time: u64) -> String {
+    let secret = Secret::try_from_base32(secret).unwrap();
+    let totp = Builder::new().with_secret(secret).build().unwrap();
+    totp.generate(time).to_string()
+}
+
+/// Runs the program with `args` on the test's database and `stdin` as input.
+pub fn cli(db: &PgPool, args: &[&str], stdin: &str) -> Output {
+    let base = std::env::var("DATABASE_URL").unwrap();
+    let (server_url, _) = base.rsplit_once('/').unwrap();
+    let name = db.connect_options().get_database().unwrap().to_owned();
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../config.example.toml");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_music-library"))
+        .args(args)
+        .env("APP_CONFIG", example)
+        .env("APP__DATABASE__URL", format!("{server_url}/{name}"))
+        // The example file leaves these blank.
+        .env("APP__EMAIL__PASSWORD", "x")
+        .env("APP__AUTH__SECRET_KEY", "x")
+        .env("APP__AUTH__GOOGLE__CLIENT_ID", "x")
+        .env("APP__AUTH__GOOGLE__CLIENT_SECRET", "x")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A refused command ends before it reads.
+    let _ = writeln!(child.stdin.take().unwrap(), "{stdin}");
+    child.wait_with_output().unwrap()
 }

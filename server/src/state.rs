@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Duration};
 use sqlx::PgPool;
 use tower_sessions_sqlx_store::PostgresStore;
 
-use crate::{config, limit::RateLimiter};
+use crate::{auth::totp::Sealer, config, limit::RateLimiter};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -13,16 +13,18 @@ pub struct AppState {
     /// The only `Origin` that may change anything.
     pub origin: Arc<str>,
     pub limits: Arc<Limits>,
+    pub sealer: Arc<Sealer>,
 }
 
 impl AppState {
     /// Panics if `public_url` has no origin, which `Config::load` rules out.
-    pub fn new(db: PgPool, public_url: String) -> AppState {
+    pub fn new(db: PgPool, public_url: String, secret_key: &str) -> AppState {
         let origin = config::origin(&public_url).expect("an http or https public URL");
         AppState {
             db,
             origin: origin.into(),
             limits: Arc::default(),
+            sealer: Arc::new(Sealer::new(secret_key)),
         }
     }
 }
@@ -33,6 +35,10 @@ pub struct Limits {
     pub login_email: RateLimiter,
     /// Failed sign-ins per client address.
     pub login_ip: RateLimiter,
+    /// Wrong 2FA codes per account, across sign-ins.
+    pub totp_account: RateLimiter,
+    /// Wrong 2FA codes per pending login.
+    pub totp_pending: RateLimiter,
 }
 
 impl Default for Limits {
@@ -41,6 +47,8 @@ impl Default for Limits {
         Limits {
             login_email: RateLimiter::new(10, window),
             login_ip: RateLimiter::new(50, window),
+            totp_account: RateLimiter::new(10, window),
+            totp_pending: RateLimiter::new(5, window),
         }
     }
 }

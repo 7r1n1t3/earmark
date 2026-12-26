@@ -41,6 +41,17 @@ impl RateLimiter {
         self.attempt_at(key, Instant::now())
     }
 
+    /// Whether an attempt on `key` would be refused now.
+    pub fn is_full(&self, key: &str) -> bool {
+        let now = Instant::now();
+        self.lock().get(key).is_some_and(|times| {
+            let live = times
+                .iter()
+                .filter(|at| now.saturating_duration_since(**at) < self.window);
+            live.count() >= self.max
+        })
+    }
+
     /// Takes back the latest attempt on `key`.
     pub fn forget(&self, key: &str) {
         let mut keys = self.lock();
@@ -115,6 +126,20 @@ mod tests {
         // The first has aged out, and the refused one never counted.
         assert!(limit.attempt_at("a", start + MINUTE));
         assert!(!limit.attempt_at("a", start + MINUTE));
+    }
+
+    #[test]
+    fn a_key_is_full_at_its_maximum() {
+        let limit = RateLimiter::new(2, MINUTE);
+        assert!(!limit.is_full("a"));
+        assert!(limit.attempt("a"));
+        assert!(!limit.is_full("a"));
+        assert!(limit.attempt("a"));
+        assert!(limit.is_full("a"));
+        // Attempts older than the window no longer fill it.
+        let limit = RateLimiter::new(1, Duration::ZERO);
+        assert!(limit.attempt("a"));
+        assert!(!limit.is_full("a"));
     }
 
     #[test]

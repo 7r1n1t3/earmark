@@ -2,6 +2,7 @@
 //! is given the session holds a *pending* login, which signs nobody in.
 
 pub mod password;
+pub mod totp;
 
 use std::fmt;
 
@@ -134,6 +135,8 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthUser {
 
 #[derive(Serialize, Deserialize)]
 struct Pending {
+    /// Names this pending login, however often the session is saved.
+    id: Uuid,
     user_id: Uuid,
     /// The user's session key then, so that changing it ends this too.
     session_key: Vec<u8>,
@@ -161,6 +164,7 @@ async fn begin_pending_at(
     let expires = now + PENDING_LIFETIME;
     session.set_expiry(Some(Expiry::AtDateTime(expires)));
     let pending = Pending {
+        id: Uuid::new_v4(),
         user_id: user.id,
         session_key: user.session_key.clone(),
         expires_at: expires.unix_timestamp(),
@@ -188,6 +192,12 @@ pub async fn pending_user(session: &Session, db: &PgPool) -> Result<Option<User>
         _ => discard_pending(session).await?,
     }
     Ok(user)
+}
+
+/// The id of the pending login the session holds, expired or not.
+async fn pending_id(session: &Session) -> Result<Option<Uuid>, tower_sessions::session::Error> {
+    let pending = session.get::<Pending>(PENDING_KEY).await?;
+    Ok(pending.map(|pending| pending.id))
 }
 
 /// Forgets a pending login: the password has to be given again.
@@ -259,12 +269,7 @@ pub async fn login(
     limits.login_email.forget(&email_key);
 
     begin_pending(&auth.session, &user).await?;
-    let enrolled: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM totp WHERE user_id = $1 AND confirmed_at IS NOT NULL)",
-    )
-    .bind(user.id)
-    .fetch_one(&state.db)
-    .await?;
+    let enrolled = totp::is_enrolled(&state.db, user.id).await?;
     let next = if enrolled { "totp" } else { "enroll" };
     Ok(Json(Next { next }))
 }
