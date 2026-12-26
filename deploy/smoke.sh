@@ -102,18 +102,20 @@ BACKUP_AGE_RECIPIENT=$(sed -n 's/^# public key: //p' "$tmp/identity")
 export BACKUP_AGE_RECIPIENT
 chmod 600 "$tmp/identity"
 
+wait_healthy() {
+  for _ in $(seq 60); do
+    if dc exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$tmp/ca.crt" 2>/dev/null &&
+      [ "$(curl -s --cacert "$tmp/ca.crt" -o /dev/null -w '%{http_code}' "$url/api/health")" = 200 ]; then
+      return
+    fi
+    sleep 1
+  done
+  fail "/api/health is not 200 over Caddy"
+}
+
 step "up"
 dc up -d
-ready=
-for _ in $(seq 60); do
-  if dc exec -T caddy cat /data/caddy/pki/authorities/local/root.crt >"$tmp/ca.crt" 2>/dev/null &&
-    [ "$(curl -s --cacert "$tmp/ca.crt" -o /dev/null -w '%{http_code}' "$url/api/health")" = 200 ]; then
-    ready=1
-    break
-  fi
-  sleep 1
-done
-[ -n "$ready" ] || fail "/api/health is not 200 over Caddy"
+wait_healthy
 page=$(curl -sf --cacert "$tmp/ca.crt" "$url/")
 [[ $page == */_app/* ]] || fail "the web app is not served"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$http_port/")" = 308 ] ||
@@ -173,14 +175,19 @@ if dc exec -T -e PGPASSWORD=wrong -e PGHOST=postgres backup backup.sh now 2>/dev
 fi
 [ "$(dc exec -T backup backup.sh list | tail -n 1)" = "$newest" ] || fail "a broken dump was stored"
 
-step "restore $newest into an empty database"
-dc exec -T backup backup.sh fetch "$newest" >"$tmp/dump.age"
-[[ $(head -n 1 "$tmp/dump.age") == age-encryption.org/* ]] || fail "the dump is not encrypted"
-dc exec -T postgres createdb -U music restored
-dc run --rm --no-deps -T -v "$tmp/identity:/identity:ro" --entrypoint age backup -d -i /identity <"$tmp/dump.age" |
-  dc exec -T postgres pg_restore -U music -d restored --no-owner --exit-on-error
+step "restore $newest over the database, with the commands of the README"
 before=$(psql music 'SELECT count(*) FROM users')
-after=$(psql restored 'SELECT count(*) FROM users')
+psql music "INSERT INTO users (email, name) VALUES ('d@smoke.invalid', 'd')" >/dev/null
+dc run --rm --no-deps -T backup fetch "$newest" >"$tmp/dump.age"
+[[ $(head -n 1 "$tmp/dump.age") == age-encryption.org/* ]] || fail "the dump is not encrypted"
+dc stop app backup
+dc exec -T postgres dropdb -U music --force music
+dc exec -T postgres createdb -U music music
+dc run --rm --no-deps -T -v "$tmp/identity:/identity:ro" --entrypoint age backup -d -i /identity <"$tmp/dump.age" |
+  dc exec -T postgres pg_restore -U music -d music --no-owner --single-transaction --exit-on-error
+dc up -d
+wait_healthy
+after=$(psql music 'SELECT count(*) FROM users')
 [ "$before" = 3 ] && [ "$after" = "$before" ] || fail "users: $before before, $after restored"
 
 echo "smoke: PASS ($after users restored)"

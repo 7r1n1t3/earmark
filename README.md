@@ -39,7 +39,7 @@ it: `[server]`, `[database]`, `storage.host`, `storage.user`,
 `storage.ssh_key_path` and `storage.cache_dir`. Without Google sign-in, delete
 the whole `[auth.google]` section.
 
-`auth.secret_key` must be long and random:
+`auth.secret_key` must be long and random, at least 32 characters:
 
 ```sh
 openssl rand -base64 32
@@ -65,7 +65,12 @@ BACKUP_AGE_RECIPIENT=age1...
 BACKUP_TIME=03:30
 ```
 
-Neither file is committed to git or copied into an image.
+Neither file is committed to git or copied into an image. `deploy/.env` holds
+the database password, so only you should be able to read it:
+
+```sh
+chmod 600 deploy/.env
+```
 
 ### 3. SSH key on the Storage Box
 
@@ -160,7 +165,10 @@ invite people from the admin page.
 | `logs app` / `logs caddy` / `logs backup` | Logs; tokens in links are not recorded |
 
 After `reset-2fa`, the person enrols a new authenticator at their next password
-sign-in. Be sure it is really them who asked.
+sign-in. Be sure it is really them who asked. `reset-2fa` also turns off their
+"ask for a code after signing in with Google" switch: a Google-linked account
+then signs in with Google and no code, until they turn the switch on again in
+the settings.
 
 ## Backup and restore
 
@@ -184,34 +192,56 @@ This **replaces the whole database**. On a new server, first do setup steps 1 to
 3 with the old `secret_key`, then
 `docker compose -f deploy/compose.yml up -d --build postgres backup`.
 
-On the server, stop the app and empty the database:
+A restore takes the database back to the time of the dump, which undoes more
+than the library:
+
+- Passwords and 2FA changed since then are what they were before.
+- Sessions that have ended and links that have been used (invitation, password
+  reset, sharing) can be valid again, until they expire.
+- Audio uploaded since then stays on the box but is not listed.
+- Files deleted for good since then are listed again but cannot play.
+- The app empties the trash of what is more than 30 days old as soon as it
+  starts. An item or group that was in the trash at the time of the dump, and
+  was taken out afterwards, is back in the trash: if it has been there for more
+  than 30 days by now, it is deleted for good, **audio included**. Restore a
+  dump that is old enough for this only if you can afford to lose those.
+
+On the server, pick a dump:
 
 ```sh
-docker compose -f deploy/compose.yml stop app
-docker compose -f deploy/compose.yml exec postgres dropdb -U music --force music
-docker compose -f deploy/compose.yml exec postgres createdb -U music music
 docker compose -f deploy/compose.yml exec backup backup.sh list
 ```
 
-On your own computer, with the private key, fetch a dump, decrypt it and feed it
-to the server (`server` is your SSH name for it; adjust the path to the
-repository):
+On your own computer, fetch it (`server` is your SSH name for the server; adjust
+the path to the repository):
 
 ```sh
 compose='cd music-library && docker compose -f deploy/compose.yml'
 name=music-YYYYMMDDTHHMMSSZ.dump.age
-ssh server "$compose exec -T backup backup.sh fetch $name" > "$name"
-age -d -i music-backup-key.txt "$name" |
-  ssh server "$compose exec -T postgres pg_restore -U music -d music --no-owner --exit-on-error"
+ssh server "$compose run --rm --no-deps -T backup fetch $name" > "$name"
 ```
 
-Then start everything again:
+On the server, stop the app and the backups, and empty the database:
+
+```sh
+docker compose -f deploy/compose.yml stop app backup
+docker compose -f deploy/compose.yml exec postgres dropdb -U music --force music
+docker compose -f deploy/compose.yml exec postgres createdb -U music music
+```
+
+On your own computer, with the private key, decrypt the dump and feed it to the
+server. It is restored whole or not at all:
+
+```sh
+age -d -i music-backup-key.txt "$name" |
+  ssh server "$compose exec -T postgres pg_restore -U music -d music --no-owner --single-transaction --exit-on-error"
+```
+
+Only once that has succeeded, start everything again on the server:
 
 ```sh
 docker compose -f deploy/compose.yml up -d
 ```
-
-Files deleted for good after the dump was made are listed again but cannot play.
 
 ## Upgrades
 
