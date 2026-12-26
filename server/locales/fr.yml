@@ -1,2 +1,22 @@
 _version: 1
 app_name: "Bibliothèque musicale"
+mail:
+  invite:
+    subject: "Votre invitation à la bibliothèque musicale"
+    body: |
+      Vous avez été invité à la bibliothèque musicale. Ouvrez ce lien pour créer votre compte :
+
+      %{url}
+
+      Le lien ne fonctionne qu'une fois et expire au bout d'un certain temps.
+  reset:
+    subject: "Réinitialisez votre mot de passe"
+    body: |
+      Une réinitialisation du mot de passe de votre compte de la bibliothèque musicale a été demandée. Ouvrez ce lien pour en définir un nouveau :
+
+      %{url}
+
+      Le lien ne fonctionne qu'une fois et expire bientôt. Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer ce message.
+  test:
+    subject: "Message de test de la bibliothèque musicale"
+    body: "Si vous pouvez lire ceci, la bibliothèque musicale peut envoyer des e-mails."

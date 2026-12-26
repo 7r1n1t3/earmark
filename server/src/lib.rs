@@ -3,10 +3,13 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod i18n;
+pub mod jobs;
 pub mod limit;
+pub mod mail;
+pub mod seal;
 pub mod state;
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use axum::{
     Router,
@@ -17,11 +20,18 @@ use axum::{
     routing::{any, get, post},
 };
 use axum_login::AuthManagerLayerBuilder;
+use sha2::{Digest, Sha256};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_sessions::{Expiry, SessionManagerLayer, cookie::SameSite};
 use tower_sessions_sqlx_store::PostgresStore;
 
-use crate::{auth::Backend, error::AppError, state::AppState};
+use crate::{
+    auth::{Backend, invite},
+    error::AppError,
+    jobs::Jobs,
+    mail::Mailer,
+    state::AppState,
+};
 
 // `t!` looks these up from the crate root.
 rust_i18n::i18n!("locales", fallback = "en");
@@ -46,7 +56,12 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .route("/auth/totp/enroll", post(auth::totp::enroll))
         .route("/auth/totp/confirm", post(auth::totp::confirm))
         .route("/auth/totp/verify", post(auth::totp::verify))
+        .route("/auth/invite/{token}", post(invite::accept))
+        .route("/auth/reset", post(invite::request_reset))
+        .route("/auth/reset/{token}", post(invite::reset))
+        .route("/admin/invites", post(invite::create))
         .route("/me", get(api::me::get).patch(api::me::patch))
+        .route("/me/password", post(api::me::password))
         .fallback(not_found)
         .route_layer(middleware::from_fn_with_state(state.clone(), same_origin))
         // Set after the check, so a wrong method is still 405 and not 403.
@@ -65,6 +80,34 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .nest_service("/_app", assets)
         .fallback_service(spa)
         .with_state(state)
+}
+
+/// The queue with every kind of job this program runs. Mail goes through
+/// `mailer`.
+pub fn jobs(state: &AppState, mailer: Arc<dyn Mailer>) -> Jobs {
+    let deliver = mail::Deliver {
+        mailer,
+        sealer: state.sealer.clone(),
+    };
+    Jobs::new(state.db.clone())
+        .handle(mail::JOB, deliver)
+        .handle(invite::RESET_JOB, invite::ResetMail(state.clone()))
+}
+
+/// A new secret for a link: 256 random bits in base64url.
+pub(crate) fn new_token() -> String {
+    data_encoding::BASE64URL_NOPAD.encode(&random::<32>())
+}
+
+/// What the database keeps of a token.
+pub(crate) fn token_hash(token: &str) -> Vec<u8> {
+    Sha256::digest(token).to_vec()
+}
+
+pub(crate) fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the system's random number generator");
+    bytes
 }
 
 /// Refuses a change that a page of another origin asked the browser to make.

@@ -1,6 +1,7 @@
 //! Who is signed in. A password is only the first factor: until the second one
 //! is given the session holds a *pending* login, which signs nobody in.
 
+pub mod invite;
 pub mod password;
 pub mod totp;
 
@@ -133,6 +134,38 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthUser {
     }
 }
 
+/// The signed-in admin. To anyone else the route does not exist.
+pub struct Admin(pub User);
+
+impl<S: Send + Sync> FromRequestParts<S> for Admin {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
+        let not_found = AppError(StatusCode::NOT_FOUND, "not_found");
+        match AuthUser::from_request_parts(parts, state).await {
+            Ok(AuthUser(user)) if user.is_admin => Ok(Admin(user)),
+            Ok(_) => Err(not_found),
+            Err(error) if error.0 == StatusCode::UNAUTHORIZED => Err(not_found),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// The key under which attempts on an address are counted: lower-cased the way
+/// citext compares, so each account has one count. `None` if no account can
+/// have this address.
+async fn email_key(db: &PgPool, email: &str) -> Result<Option<String>, sqlx::Error> {
+    // Postgres takes no NUL, and an over-long key would sit in memory.
+    if email.len() > MAX_EMAIL_BYTES || email.contains('\0') {
+        return Ok(None);
+    }
+    sqlx::query_scalar("SELECT lower($1)")
+        .bind(email)
+        .fetch_one(db)
+        .await
+        .map(Some)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Pending {
     /// Names this pending login, however often the session is saved.
@@ -237,15 +270,7 @@ pub async fn login(
     let bad_credentials = AppError(StatusCode::UNAUTHORIZED, "bad_credentials");
     let too_many = AppError(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts");
     let email = body.email.trim();
-    // Postgres takes no NUL, and an over-long key would sit in memory.
-    if email.len() > MAX_EMAIL_BYTES || email.contains('\0') {
-        return Err(bad_credentials);
-    }
-    // Lower-cased the way citext compares, so each account has one count.
-    let email_key: String = sqlx::query_scalar("SELECT lower($1)")
-        .bind(email)
-        .fetch_one(&state.db)
-        .await?;
+    let email_key = email_key(&state.db, email).await?.ok_or(bad_credentials)?;
     let ip = ip.to_string();
     let limits = &state.limits;
     if !limits.login_ip.attempt(&ip) {

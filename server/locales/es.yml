@@ -1,2 +1,22 @@
 _version: 1
 app_name: "Biblioteca musical"
+mail:
+  invite:
+    subject: "Tu invitación a la biblioteca musical"
+    body: |
+      Te han invitado a la biblioteca musical. Abre este enlace para crear tu cuenta:
+
+      %{url}
+
+      El enlace solo funciona una vez y caduca al cabo de un tiempo.
+  reset:
+    subject: "Restablece tu contraseña"
+    body: |
+      Alguien ha pedido restablecer la contraseña de tu cuenta de la biblioteca musical. Abre este enlace para elegir una nueva:
+
+      %{url}
+
+      El enlace solo funciona una vez y caduca pronto. Si no lo has pedido tú, puedes ignorar este correo.
+  test:
+    subject: "Correo de prueba de la biblioteca musical"
+    body: "Si puedes leer esto, la biblioteca musical puede enviar correo."

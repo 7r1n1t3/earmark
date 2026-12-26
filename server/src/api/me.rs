@@ -4,13 +4,20 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    auth::{AuthUser, User},
+    auth::{self, AuthSession, AuthUser, User, password},
     error::{ApiJson, AppError},
     i18n::Locale,
     state::AppState,
 };
 
 const MAX_NAME_CHARS: usize = 100;
+
+/// Whether a trimmed `name` can be someone's.
+pub(crate) fn is_valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_NAME_CHARS
+        && !name.chars().any(char::is_control)
+}
 
 #[derive(Serialize)]
 pub struct Me {
@@ -48,11 +55,7 @@ pub async fn patch(
 ) -> Result<Json<Me>, AppError> {
     let invalid = |code| Err(AppError(StatusCode::BAD_REQUEST, code));
     let name = changes.name.as_deref().map(str::trim);
-    if name.is_some_and(|name| {
-        name.is_empty()
-            || name.chars().count() > MAX_NAME_CHARS
-            || name.chars().any(char::is_control)
-    }) {
+    if name.is_some_and(|name| !is_valid_name(name)) {
         return invalid("invalid_name");
     }
     if let Some(locale) = &changes.locale
@@ -83,4 +86,65 @@ pub async fn patch(
         locale: me.1,
         stream_format: me.2,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct PasswordChange {
+    current_password: String,
+    new_password: String,
+}
+
+/// Keeps this session and ends the account's others.
+pub async fn password(
+    State(state): State<AppState>,
+    mut auth: AuthSession,
+    AuthUser(user): AuthUser,
+    ApiJson(body): ApiJson<PasswordChange>,
+) -> Result<StatusCode, AppError> {
+    let refused = |code| AppError(StatusCode::BAD_REQUEST, code);
+    // Without one, only the reset flow sets a password.
+    let Some(old_hash) = user.password_hash.clone() else {
+        return Err(refused("no_password"));
+    };
+    if !password::long_enough(&body.new_password) {
+        return Err(refused("password_too_short"));
+    }
+    let account = user.id.to_string();
+    // Counted before checking, so simultaneous guesses are limited too.
+    if !state.limits.password_account.attempt(&account) {
+        return Err(AppError(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"));
+    }
+    if !password::verify(body.current_password, Some(old_hash)).await {
+        return Err(refused("wrong_password"));
+    }
+    state.limits.password_account.forget(&account);
+
+    let new_hash = password::hash(body.new_password).await;
+    let mut tx = state.db.begin().await?;
+    // Matching the key: a reset in the meantime must not be overwritten.
+    let changed = sqlx::query(
+        "UPDATE users SET password_hash = $2, session_key = uuid_send(gen_random_uuid())
+         WHERE id = $1 AND session_key = $3",
+    )
+    .bind(user.id)
+    .bind(new_hash)
+    .bind(&user.session_key)
+    .execute(&mut *tx)
+    .await?;
+    let not_signed_in = AppError(StatusCode::UNAUTHORIZED, "not_signed_in");
+    if changed.rows_affected() == 0 {
+        return Err(not_signed_in);
+    }
+    // A reset link already mailed must not undo this.
+    sqlx::query("UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let user = auth::find_user(&state.db, user.id)
+        .await?
+        .ok_or(not_signed_in)?;
+    auth::complete_login(&mut auth, &user).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

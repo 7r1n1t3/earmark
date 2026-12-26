@@ -8,12 +8,18 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use async_trait::async_trait;
 use music_library::{
     app,
     auth::password,
+    config::Auth,
+    i18n::Locale,
+    jobs::Jobs,
+    mail::{Mail, Mailer},
     state::{self, AppState},
 };
 use reqwest::{
@@ -28,9 +34,49 @@ use totp_rs::{Builder, Secret};
 /// The password of every account the tests make.
 pub const PASSWORD: &str = "correct horse battery";
 
+/// A mail as the stand-in for the SMTP server received it.
+#[derive(Clone)]
+pub struct SentMail {
+    pub to: String,
+    pub locale: Locale,
+    pub subject: String,
+    pub body: String,
+}
+
+impl SentMail {
+    /// The token at the end of the link to `page`.
+    pub fn token(&self, app: &TestApp, page: &str) -> String {
+        let prefix = app.url(&format!("/{page}/"));
+        let start = self.body.find(&prefix).expect("a link in the mail") + prefix.len();
+        let rest = &self.body[start..];
+        rest.split_whitespace().next().unwrap().to_owned()
+    }
+}
+
+/// Keeps mails instead of sending them.
+#[derive(Default)]
+pub struct Outbox(Mutex<Vec<SentMail>>);
+
+#[async_trait]
+impl Mailer for Outbox {
+    async fn send(&self, to: &str, locale: Locale, mail: Mail) -> Result<(), String> {
+        let (subject, body) = mail.render(locale);
+        self.0.lock().unwrap().push(SentMail {
+            to: to.to_owned(),
+            locale,
+            subject,
+            body,
+        });
+        Ok(())
+    }
+}
+
 pub struct TestApp {
     pub db: PgPool,
     base_url: String,
+    /// The app's queue. Nothing runs it but [`TestApp::mail`] and the test.
+    pub jobs: Jobs,
+    outbox: Arc<Outbox>,
 }
 
 impl TestApp {
@@ -41,11 +87,24 @@ impl TestApp {
         // No test of the harness reads the web app, so the directory may be empty.
         let web_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("web");
         // The server's public URL is the loopback address it listens on.
-        let state = AppState::new(pool.clone(), base_url.clone(), "test secret key");
+        let state = AppState::new(pool.clone(), base_url.clone(), &auth_config());
+        let outbox = Arc::new(Outbox::default());
+        let jobs = music_library::jobs(&state, outbox.clone());
         let router = app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>();
         // Dies with the test's runtime.
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        TestApp { db: pool, base_url }
+        TestApp {
+            db: pool,
+            base_url,
+            jobs,
+            outbox,
+        }
+    }
+
+    /// Runs the jobs that are due, then returns every mail sent so far.
+    pub async fn mail(&self) -> Vec<SentMail> {
+        self.jobs.run_due().await.expect("the job queue");
+        self.outbox.0.lock().unwrap().clone()
     }
 
     /// A new browser: its own cookie jar, and the app's `Origin` on each request
@@ -138,6 +197,15 @@ impl TestApp {
     }
 }
 
+fn auth_config() -> Auth {
+    Auth {
+        invite_expiry_hours: 72,
+        reset_expiry_minutes: 30,
+        secret_key: "test secret key".to_owned(),
+        google: None,
+    }
+}
+
 /// Seconds since the Unix epoch.
 pub fn now() -> u64 {
     SystemTime::now()
@@ -155,6 +223,11 @@ pub fn totp_code(secret: &str, time: u64) -> String {
 
 /// Runs the program with `args` on the test's database and `stdin` as input.
 pub fn cli(db: &PgPool, args: &[&str], stdin: &str) -> Output {
+    cli_with_env(db, args, stdin, &[])
+}
+
+/// As [`cli`], with more settings in the environment.
+pub fn cli_with_env(db: &PgPool, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output {
     let base = std::env::var("DATABASE_URL").unwrap();
     let (server_url, _) = base.rsplit_once('/').unwrap();
     let name = db.connect_options().get_database().unwrap().to_owned();
@@ -168,6 +241,7 @@ pub fn cli(db: &PgPool, args: &[&str], stdin: &str) -> Output {
         .env("APP__AUTH__SECRET_KEY", "x")
         .env("APP__AUTH__GOOGLE__CLIENT_ID", "x")
         .env("APP__AUTH__GOOGLE__CLIENT_SECRET", "x")
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

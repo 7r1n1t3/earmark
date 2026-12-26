@@ -1,2 +1,22 @@
 _version: 1
 app_name: "Biblioteca de música"
+mail:
+  invite:
+    subject: "O seu convite para a biblioteca de música"
+    body: |
+      Foi convidado para a biblioteca de música. Abra esta ligação para criar a sua conta:
+
+      %{url}
+
+      A ligação só funciona uma vez e expira ao fim de algum tempo.
+  reset:
+    subject: "Repor a palavra-passe"
+    body: |
+      Alguém pediu para repor a palavra-passe da sua conta na biblioteca de música. Abra esta ligação para definir uma nova:
+
+      %{url}
+
+      A ligação só funciona uma vez e expira em breve. Se não fez este pedido, pode ignorar este e-mail.
+  test:
+    subject: "E-mail de teste da biblioteca de música"
+    body: "Se consegue ler isto, a biblioteca de música consegue enviar e-mails."

@@ -1,2 +1,22 @@
 _version: 1
 app_name: "Muziekbibliotheek"
+mail:
+  invite:
+    subject: "Je uitnodiging voor de muziekbibliotheek"
+    body: |
+      Je bent uitgenodigd voor de muziekbibliotheek. Open deze link om je account aan te maken:
+
+      %{url}
+
+      De link werkt maar één keer en verloopt na een tijdje.
+  reset:
+    subject: "Stel je wachtwoord opnieuw in"
+    body: |
+      Iemand heeft gevraagd om het wachtwoord van je account voor de muziekbibliotheek opnieuw in te stellen. Open deze link om een nieuw wachtwoord te kiezen:
+
+      %{url}
+
+      De link werkt maar één keer en verloopt binnenkort. Heb je dit niet zelf gevraagd, dan kun je deze e-mail negeren.
+  test:
+    subject: "Testmail van de muziekbibliotheek"
+    body: "Als je dit kunt lezen, kan de muziekbibliotheek e-mail versturen."

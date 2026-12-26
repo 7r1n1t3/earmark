@@ -4,13 +4,16 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     process::ExitCode,
+    sync::Arc,
     time::Duration,
 };
 
 use music_library::{
     app,
     auth::{password, totp},
-    config::Config,
+    config::{self, Config},
+    i18n::Locale,
+    mail::{Mail, Mailer, SmtpMailer},
     state::{self, AppState},
 };
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -31,10 +34,11 @@ enum Command {
     Serve,
     CreateAdmin(String),
     Reset2fa(String),
+    MailTest(String),
 }
 
 fn command() -> Result<Command, &'static str> {
-    let usage = "usage: music-library [create-admin <email> | reset-2fa <email>]";
+    let usage = "usage: music-library [create-admin <email> | reset-2fa <email> | mail-test <to>]";
     let args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string().map_err(|_| usage))
@@ -43,6 +47,7 @@ fn command() -> Result<Command, &'static str> {
         [] => Ok(Command::Serve),
         [command, email] if command == "create-admin" => Ok(Command::CreateAdmin(email.clone())),
         [command, email] if command == "reset-2fa" => Ok(Command::Reset2fa(email.clone())),
+        [command, to] if command == "mail-test" => Ok(Command::MailTest(to.clone())),
         _ => Err(usage),
     }
 }
@@ -55,21 +60,28 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let listen = std::env::var("APP_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
 
     let config = Config::load(&config_path)?;
+    // Needs no database.
+    if let Command::MailTest(to) = &command {
+        return mail_test(&config.email, to).await;
+    }
     let db = database(&config.database.url)
         .await
         .map_err(|e| format!("cannot set up the database: {}", describe(&e)))?;
     match command {
-        Command::Serve => {}
+        Command::Serve | Command::MailTest(_) => {}
         Command::CreateAdmin(email) => return create_admin(&db, &email).await,
         Command::Reset2fa(email) => return reset_2fa(&db, &email).await,
     }
 
+    let mailer = SmtpMailer::new(&config.email)?;
     tokio::spawn(purge_sessions(db.clone()));
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!("listening on http://{}", listener.local_addr()?);
-    let state = AppState::new(db, config.server.public_url, &config.auth.secret_key);
+    let state = AppState::new(db, config.server.public_url, &config.auth);
+    let jobs = music_library::jobs(&state, Arc::new(mailer));
+    tokio::spawn(async move { jobs.work().await });
     let router = app(state, "../web/build".as_ref());
     axum::serve(
         listener,
@@ -77,6 +89,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
     )
     .with_graceful_shutdown(shutdown())
     .await?;
+    Ok(())
+}
+
+/// Sends a test message at once, past the queue, so that failures show.
+async fn mail_test(email: &config::Email, to: &str) -> Result<(), Box<dyn Error>> {
+    let mailer = SmtpMailer::new(email)?;
+    mailer.send(to.trim(), Locale::En, Mail::Test).await?;
+    eprintln!("sent a test mail to {}", to.trim());
     Ok(())
 }
 

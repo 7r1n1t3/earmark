@@ -6,7 +6,7 @@ use axum::{
     http::{Request, StatusCode},
     response::IntoResponse,
 };
-use music_library::{error::AppError, state::AppState};
+use music_library::{config::Auth, error::AppError, state::AppState};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -23,7 +23,16 @@ fn web_dir(test: &str) -> PathBuf {
 fn app(web_dir: &Path) -> Router {
     let db = PgPool::connect_lazy("postgres://127.0.0.1/unused").unwrap();
     music_library::app(
-        AppState::new(db, "https://music.example.com".into(), "secret"),
+        AppState::new(
+            db,
+            "https://music.example.com".into(),
+            &Auth {
+                invite_expiry_hours: 72,
+                reset_expiry_minutes: 30,
+                secret_key: "secret".into(),
+                google: None,
+            },
+        ),
         web_dir,
     )
 }

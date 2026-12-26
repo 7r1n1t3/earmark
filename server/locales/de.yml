@@ -1,2 +1,22 @@
 _version: 1
 app_name: "Musikbibliothek"
+mail:
+  invite:
+    subject: "Deine Einladung zur Musikbibliothek"
+    body: |
+      Du wurdest zur Musikbibliothek eingeladen. Öffne diesen Link, um dein Konto anzulegen:
+
+      %{url}
+
+      Der Link funktioniert nur einmal und läuft nach einiger Zeit ab.
+  reset:
+    subject: "Passwort zurücksetzen"
+    body: |
+      Jemand hat darum gebeten, das Passwort deines Kontos in der Musikbibliothek zurückzusetzen. Öffne diesen Link, um ein neues festzulegen:
+
+      %{url}
+
+      Der Link funktioniert nur einmal und läuft bald ab. Falls du das nicht warst, kannst du diese E-Mail ignorieren.
+  test:
+    subject: "Testmail der Musikbibliothek"
+    body: "Wenn du das lesen kannst, kann die Musikbibliothek E-Mails versenden."

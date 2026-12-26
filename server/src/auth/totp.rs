@@ -2,10 +2,6 @@
 //! codes for when it is lost.
 
 use axum::{Json, extract::State, http::StatusCode};
-use chacha20poly1305::{
-    KeyInit, XChaCha20Poly1305, XNonce,
-    aead::{Aead, Payload},
-};
 use data_encoding::BASE32_NOPAD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -15,6 +11,7 @@ use totp_rs::{Builder, Totp};
 use super::{AuthSession, User, complete_login, discard_pending, pending_id, pending_user};
 use crate::{
     error::{ApiJson, AppError},
+    random,
     state::AppState,
 };
 
@@ -33,60 +30,11 @@ const RECOVERY_CODES: usize = 10;
 /// Of randomness in each recovery code: 16 base32 characters.
 const RECOVERY_BYTES: usize = 10;
 
-/// XChaCha20's nonce, long enough to be picked at random.
-const NONCE_BYTES: usize = 24;
-
 const BAD_CODE: AppError = AppError(StatusCode::UNAUTHORIZED, "bad_code");
 const TOO_MANY: AppError = AppError(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts");
 const NOT_SIGNED_IN: AppError = AppError(StatusCode::UNAUTHORIZED, "not_signed_in");
 const NOT_ENROLLED: AppError = AppError(StatusCode::BAD_REQUEST, "totp_not_enrolled");
 const ALREADY_ENROLLED: AppError = AppError(StatusCode::CONFLICT, "totp_already_enrolled");
-
-/// Encrypts authenticator secrets for the database, each bound to its user.
-pub struct Sealer(XChaCha20Poly1305);
-
-impl Sealer {
-    /// `secret_key` is `auth.secret_key`, which should be long and random.
-    pub fn new(secret_key: &str) -> Sealer {
-        let key: [u8; 32] = Sha256::digest(secret_key).into();
-        Sealer(XChaCha20Poly1305::new(&key.into()))
-    }
-
-    /// A random nonce followed by the ciphertext.
-    fn seal(&self, user: Uuid, secret: &[u8]) -> Vec<u8> {
-        let nonce: [u8; NONCE_BYTES] = random();
-        let payload = Payload {
-            msg: secret,
-            aad: user.as_bytes(),
-        };
-        let sealed = self
-            .0
-            .encrypt(&XNonce::from(nonce), payload)
-            .expect("a short secret");
-        [nonce.as_slice(), &sealed].concat()
-    }
-
-    fn open(&self, user: Uuid, sealed: &[u8]) -> Result<Vec<u8>, AppError> {
-        let opened = sealed
-            .split_first_chunk::<NONCE_BYTES>()
-            .and_then(|(nonce, msg)| {
-                let payload = Payload {
-                    msg,
-                    aad: user.as_bytes(),
-                };
-                self.0.decrypt(&XNonce::from(*nonce), payload).ok()
-            });
-        opened.ok_or_else(|| {
-            AppError::internal("cannot decrypt a 2FA secret: has auth.secret_key changed?")
-        })
-    }
-}
-
-fn random<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("the system's random number generator");
-    bytes
-}
 
 fn totp(secret: &[u8]) -> Totp {
     // Only the length is checked here; 6 digits and SHA-1 are the defaults.
@@ -111,6 +59,16 @@ pub fn check_code(secret: &[u8], code: &str, now: u64, last_step: Option<u64>) -
 fn unix_now() -> u64 {
     u64::try_from(tower_sessions::cookie::time::OffsetDateTime::now_utc().unix_timestamp())
         .expect("a clock after 1970")
+}
+
+/// The authenticator secret of `user`, decrypted.
+fn open(state: &AppState, user: &User, sealed: &[u8]) -> Result<Vec<u8>, AppError> {
+    state
+        .sealer
+        .open(user.id.as_bytes(), sealed)
+        .ok_or_else(|| {
+            AppError::internal("cannot decrypt a 2FA secret: has auth.secret_key changed?")
+        })
 }
 
 /// Whether `user` has a confirmed authenticator.
@@ -140,7 +98,7 @@ pub async fn start_enrolment(state: &AppState, user: &User) -> Result<Enrolment,
          WHERE totp.confirmed_at IS NULL",
     )
     .bind(user.id)
-    .bind(state.sealer.seal(user.id, &secret))
+    .bind(state.sealer.seal(user.id.as_bytes(), &secret))
     .execute(&state.db)
     .await?;
     if stored.rows_affected() == 0 {
@@ -178,7 +136,7 @@ pub async fn confirm_enrolment(
         Some(_) => return Err(ALREADY_ENROLLED),
         None => return Err(NOT_ENROLLED),
     };
-    let secret = state.sealer.open(user.id, &sealed)?;
+    let secret = open(state, user, &sealed)?;
     limited(state, user, async {
         let Some(step) = check_code(&secret, &compact(code), unix_now(), None) else {
             return Ok(None);
@@ -234,7 +192,7 @@ pub async fn check_second_factor(
     let code = compact(code);
     limited(state, user, async {
         let used = if code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()) {
-            let secret = state.sealer.open(user.id, &sealed)?;
+            let secret = open(state, user, &sealed)?;
             let last_step = last_step.map(i64::cast_unsigned);
             let Some(step) = check_code(&secret, &code, unix_now(), last_step) else {
                 return Ok(None);

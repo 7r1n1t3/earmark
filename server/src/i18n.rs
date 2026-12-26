@@ -1,7 +1,10 @@
 //! The languages of the interface and of emails. Messages are in `locales/`.
 
+use serde::{Deserialize, Serialize};
+
 /// One of the supported languages. `En` also fills any missing text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Locale {
     En,
     De,

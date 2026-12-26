@@ -20,7 +20,7 @@ from = "Music Library <noreply@example.com>"
 [auth]
 invite_expiry_hours = 72
 reset_expiry_minutes = 30
-secret_key = ""           # encrypts 2FA secrets
+secret_key = ""           # long and random; encrypts 2FA secrets and queued mail
 
 [auth.google]             # leave out to disable Google sign-in
 client_id = ""

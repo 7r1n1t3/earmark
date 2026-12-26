@@ -1,2 +1,22 @@
 _version: 1
 app_name: "Libreria musicale"
+mail:
+  invite:
+    subject: "Il tuo invito alla libreria musicale"
+    body: |
+      Hai ricevuto un invito alla libreria musicale. Apri questo link per creare il tuo account:
+
+      %{url}
+
+      Il link funziona una sola volta e scade dopo un certo tempo.
+  reset:
+    subject: "Reimposta la password"
+    body: |
+      È stata richiesta la reimpostazione della password del tuo account della libreria musicale. Apri questo link per sceglierne una nuova:
+
+      %{url}
+
+      Il link funziona una sola volta e scade presto. Se non hai fatto tu la richiesta, puoi ignorare questa email.
+  test:
+    subject: "Email di prova della libreria musicale"
+    body: "Se riesci a leggere questo messaggio, la libreria musicale può inviare email."
