@@ -6,6 +6,8 @@ web/.svelte-kit/
 web/src/lib/paraglide/
 web/project.inlang/cache/
 config.toml
+# Cargo's, not the app's: no secrets in it.
+!server/.cargo/config.toml
 .env
 *.musiclib
 web/test-results/
