@@ -237,7 +237,16 @@ test('Google is linked in the settings, and can be asked for a code', async ({
   await code.fill(recovery[1]);
   await unlink.click();
   await expect(page.getByRole('alert')).toHaveText('That code is not correct.');
+  // Enter in the field takes nothing away.
   await code.fill(recovery[2]);
+  const unlinked = page
+    .waitForRequest((sent) => sent.method() === 'DELETE', { timeout: 1000 })
+    .then(
+      () => true,
+      () => false
+    );
+  await code.press('Enter');
+  expect(await unlinked).toBe(false);
   await unlink.click();
   await expect(page.getByRole('button', { name: 'Link Google account' })).toBeVisible();
 });

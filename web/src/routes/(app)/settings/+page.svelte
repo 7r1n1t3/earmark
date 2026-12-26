@@ -111,16 +111,19 @@
     });
   }
 
+  // Only linking is done by submitting: Enter in the code field must not take
+  // anything away, so unlinking is its button's own.
   function link(event: SubmitEvent) {
     event.preventDefault();
+    if (me.google_linked) return;
     run('google', async () => {
       const { url } = await api<LinkUrl>('POST', '/me/google/link', { code });
       location.assign(url);
     });
   }
 
-  function unlink(event: SubmitEvent) {
-    event.preventDefault();
+  function unlink() {
+    if (codeInput && !codeInput.reportValidity()) return;
     run('google', async () => {
       await api<void>('DELETE', '/me/google', { code });
       code = '';
@@ -231,7 +234,7 @@
       {#if me.google_linked}
         <p class="mute">{m.google_linked()}</p>
       {/if}
-      <form onsubmit={me.google_linked ? unlink : link}>
+      <form onsubmit={link}>
         {#if takesCode}
           <p class="mute">{m.totp_hint()}</p>
           <label>
@@ -244,7 +247,11 @@
             />
           </label>
         {/if}
-        <button disabled={busy}>{me.google_linked ? m.google_unlink() : m.google_link()}</button>
+        {#if me.google_linked}
+          <button type="button" disabled={busy} onclick={unlink}>{m.google_unlink()}</button>
+        {:else}
+          <button disabled={busy}>{m.google_link()}</button>
+        {/if}
       </form>
       <label class="check">
         <input
