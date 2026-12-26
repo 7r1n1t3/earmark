@@ -81,7 +81,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let mailer = SmtpMailer::new(&config.email)?;
-    let storage = Storage::sftp(&config.storage)?;
+    let storage = Storage::open(&config.storage)?;
     let uploads = Uploads::new(&config.storage.cache_dir, config.storage.max_upload_mb);
     let cache_bytes = config.storage.cache_max_gb.saturating_mul(1 << 30);
     let cache = Cache::new(&config.storage.cache_dir, cache_bytes);

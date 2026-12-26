@@ -1,4 +1,5 @@
-//! Where the audio lives: the Storage Box over SFTP, or a local folder in tests.
+//! Where the audio lives: the Storage Box over SFTP, or a local folder, such as
+//! the box mounted on this machine.
 //!
 //! Paths are relative and `/`-separated, and are made by the server, never from
 //! a user's file name. No more than `max_connections` operations run at once,
@@ -60,6 +61,21 @@ pub struct Storage {
 }
 
 impl Storage {
+    /// The local folder or the Storage Box, as `config` says. The folder must
+    /// exist already.
+    pub fn open(config: &config::Storage) -> Result<Storage, StorageError> {
+        let Some(root) = &config.path else {
+            return Storage::sftp(config);
+        };
+        if !root.is_dir() {
+            let message = format!("storage.path is not a folder: {}", root.display());
+            return Err(io::Error::other(message).into());
+        }
+        let mut storage = Storage::fs(root)?;
+        storage.slots = Arc::new(Semaphore::new(config.max_connections as usize));
+        Ok(storage)
+    }
+
     /// Files under the local folder `root`.
     pub fn fs(root: &Path) -> Result<Storage, StorageError> {
         let root = root
@@ -227,5 +243,44 @@ mod tests {
         });
         futures_util::future::join_all(calls).await;
         assert_eq!(most.load(Ordering::SeqCst), 2);
+    }
+
+    fn settings(path: &Path) -> config::Storage {
+        config::Storage {
+            path: Some(path.to_owned()),
+            host: String::new(),
+            user: String::new(),
+            ssh_key_path: Default::default(),
+            max_connections: 3,
+            cache_dir: Default::default(),
+            max_upload_mb: 1,
+            cache_max_gb: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_configured_folder_is_where_the_files_go() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/storage-test");
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("source");
+        std::fs::write(&source, b"tune").unwrap();
+
+        let storage = Storage::open(&settings(&root)).unwrap();
+        storage.put("audio/x/original", &source).await.unwrap();
+
+        assert_eq!(
+            std::fs::read(root.join("audio/x/original")).unwrap(),
+            b"tune"
+        );
+        assert_eq!(storage.slots.available_permits(), 3);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_is_not_created() {
+        // A share that is not mounted must not be replaced by the local disk.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/no-such-mount");
+        let error = Storage::open(&settings(&root)).err().expect("an error");
+        assert!(error.to_string().contains("no-such-mount"), "{error}");
+        assert!(!root.exists());
     }
 }

@@ -307,3 +307,28 @@ fn origin_is_what_a_browser_sends() {
         assert_eq!(origin(url).as_deref(), Some(expected), "{url}");
     }
 }
+
+/// `FULL` with a local folder where the box's settings were.
+fn with_local_folder() -> String {
+    FULL.replace(
+        "host = \"uXXXXXX.your-storagebox.de\"\nuser = \"uXXXXXX\"\nssh_key_path = \"/etc/music/storage_key\"",
+        "path = \"/srv/audio\"",
+    )
+}
+
+#[test]
+fn a_local_folder_replaces_the_box_settings() {
+    let cfg = ok(&with_local_folder(), &[]);
+    assert_eq!(cfg.storage.path, Some(PathBuf::from("/srv/audio")));
+}
+
+#[test]
+fn the_box_is_used_without_a_local_folder() {
+    assert_eq!(ok(FULL, &[]).storage.path, None);
+}
+
+#[test]
+fn a_blank_local_folder_does_not_replace_the_box() {
+    let toml = with_local_folder().replace("\"/srv/audio\"", "\"\"");
+    assert!(err(&toml, &[]).contains("storage.path"));
+}

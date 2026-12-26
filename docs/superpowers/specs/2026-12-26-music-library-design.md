@@ -41,7 +41,7 @@ MusicBrainz
 
 - **Frontend:** SvelteKit built as static files, same origin as the API. TypeScript types are generated from the Rust types.
 - **Database:** sqlx 0.8, to match the released session store used with axum-login 0.18.
-- **Storage:** SFTP to the box with an SSH key, at most 6 pooled connections of the 10 allowed.
+- **Storage:** SFTP to the box with an SSH key, at most 6 pooled connections of the 10 allowed. On a server that already has the box mounted, `storage.path` names a folder on the mount instead (added at first deployment).
 
 ## Sign-in and 2FA
 

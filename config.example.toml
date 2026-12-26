@@ -30,6 +30,10 @@ client_id = ""
 client_secret = ""
 
 [storage]
+# To keep the audio in a local folder instead, such as the box mounted on this
+# machine, set only this of the three below. The folder must exist.
+# path = "/srv/audio"
+
 # May end in ":port" (the box also takes standard SSH on 23). The server's host
 # key must be in known_hosts.
 host = "uXXXXXX.your-storagebox.de"

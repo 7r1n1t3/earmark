@@ -31,14 +31,18 @@ const REQUIRED: &[(&str, &str)] = &[
     ("auth.invite_expiry_hours", NUMBER),
     ("auth.reset_expiry_minutes", NUMBER),
     ("auth.secret_key", TEXT),
-    ("storage.host", TEXT),
-    ("storage.user", TEXT),
-    ("storage.ssh_key_path", TEXT),
     ("storage.max_connections", NUMBER),
     ("storage.cache_dir", TEXT),
     ("storage.cache_max_gb", NUMBER),
     ("storage.max_upload_mb", NUMBER),
     ("catalogue.contact", TEXT),
+];
+
+/// Required unless `storage.path` names a local folder.
+const REQUIRED_BOX: &[(&str, &str)] = &[
+    ("storage.host", TEXT),
+    ("storage.user", TEXT),
+    ("storage.ssh_key_path", TEXT),
 ];
 
 /// Required only when the `[auth.google]` section is present.
@@ -131,8 +135,14 @@ pub struct Google {
 
 #[derive(Deserialize)]
 pub struct Storage {
+    /// A local folder to keep the audio in, instead of the box over SFTP, for
+    /// a machine that has the box mounted. The next three are then unused.
+    pub path: Option<PathBuf>,
+    #[serde(default)]
     pub host: String,
+    #[serde(default)]
     pub user: String,
+    #[serde(default)]
     pub ssh_key_path: PathBuf,
     #[serde(deserialize_with = "number")]
     pub max_connections: u32,
@@ -181,6 +191,11 @@ impl Config {
         figment.extract::<Value>().map_err(invalid)?;
 
         require(&figment, REQUIRED)?;
+        if figment.find_value("storage.path").is_ok() {
+            require(&figment, &[("storage.path", TEXT)])?;
+        } else {
+            require(&figment, REQUIRED_BOX)?;
+        }
         if figment.find_value("auth.google").is_ok() {
             require(&figment, REQUIRED_GOOGLE)?;
         }
@@ -231,6 +246,7 @@ fn invalid(error: figment::Error) -> ConfigError {
     let key = error.path.join(".");
     let expected = REQUIRED
         .iter()
+        .chain(REQUIRED_BOX)
         .chain(REQUIRED_GOOGLE)
         .find(|(known, _)| *known == key)
         .map_or("a valid value", |&(_, expected)| expected);

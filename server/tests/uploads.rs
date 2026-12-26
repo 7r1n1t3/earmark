@@ -416,6 +416,7 @@ async fn an_sftp_server_that_does_not_answer_is_503(pool: PgPool) {
     let app = TestApp::spawn_with(pool, |state| {
         // The discard port: no real box is ever contacted.
         let config = music_library::config::Storage {
+            path: None,
             host: "127.0.0.1:9".into(),
             user: "x".into(),
             ssh_key_path: "/nonexistent".into(),

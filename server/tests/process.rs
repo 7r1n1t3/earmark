@@ -295,6 +295,7 @@ async fn on_a_dead_box(pool: PgPool) -> (TestApp, Uuid) {
     let key = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("key-{}", Uuid::new_v4()));
     std::fs::write(&key, "not a key").unwrap();
     let storage = Storage::sftp(&config::Storage {
+        path: None,
         host: "127.0.0.1:9".to_owned(),
         user: "nobody".to_owned(),
         ssh_key_path: key,

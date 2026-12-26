@@ -706,6 +706,7 @@ async fn an_unreachable_storage_leaves_the_deletion_queued(pool: PgPool) {
 /// SFTP to a loopback port where nothing listens.
 fn unreachable_sftp() -> Storage {
     Storage::sftp(&config::Storage {
+        path: None,
         host: "127.0.0.1:1".into(),
         user: "nobody".into(),
         ssh_key_path: "/nonexistent".into(),

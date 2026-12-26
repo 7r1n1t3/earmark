@@ -72,6 +72,11 @@ the database password, so only you should be able to read it:
 chmod 600 deploy/.env
 ```
 
+If the server already has the box mounted, set `storage.path` in `config.toml`
+to a folder on the mount instead, give the app container that folder and the
+group that may write to it, and skip steps 3 and 4. The compose file here does
+not cover this, and its nightly backup needs the SFTP settings.
+
 ### 3. SSH key on the Storage Box
 
 In the Hetzner console, enable **SSH support** for the box (and **External
