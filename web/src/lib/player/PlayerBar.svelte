@@ -12,11 +12,11 @@
 
 {#if track}
   <footer aria-label={m.player()}>
-    <button class="ghost" type="button" aria-label={m.previous()} onclick={() => player.skip(-1)}>
+    <button class="ghost previous" type="button" aria-label={m.previous()} onclick={() => player.skip(-1)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zm13 0v14l-10-7z" /></svg>
     </button>
     <PlayButton id={track.id} title={track.title} color={track.color} />
-    <button class="ghost" type="button" aria-label={m.next()} onclick={() => player.skip(1)}>
+    <button class="ghost following" type="button" aria-label={m.next()} onclick={() => player.skip(1)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM5 5l10 7-10 7z" /></svg>
     </button>
     <div class="now">
@@ -95,7 +95,7 @@
   }
 
   .wave :global(canvas) {
-    height: 40px;
+    height: 44px;
     margin: 0;
   }
 
@@ -106,19 +106,47 @@
     white-space: nowrap;
   }
 
+  /* Two rows on a phone: what is on, then the controls and the waveform. */
   @media (max-width: 720px) {
     footer {
+      display: grid;
+      /* Fixed, or a long title would widen the columns of the buttons. */
+      grid-template-columns: 44px 48px 44px minmax(0, 1fr) auto;
+      grid-template-areas:
+        'now now now time format'
+        'previous play next wave wave';
       gap: 6px;
       padding: 8px 10px;
-      flex-wrap: wrap;
+    }
+
+    .previous {
+      grid-area: previous;
+    }
+
+    footer > :global(.play) {
+      grid-area: play;
+    }
+
+    .following {
+      grid-area: next;
     }
 
     .now {
-      flex: 1;
+      grid-area: now;
+      width: auto;
     }
 
     .wave {
-      display: none;
+      grid-area: wave;
+    }
+
+    .time {
+      grid-area: time;
+      justify-self: end;
+    }
+
+    select {
+      grid-area: format;
     }
   }
 </style>

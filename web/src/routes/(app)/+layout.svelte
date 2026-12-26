@@ -1,7 +1,7 @@
 <!-- The pages for the signed in: the sidebar, and the page beside it. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { goto } from '$app/navigation';
+  import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import { api, errorCode } from '$lib/api/client';
   import type { Me } from '$lib/types/Me';
@@ -17,6 +17,11 @@
   let { children } = $props();
 
   let error = $state<string | null>(null);
+  // On a phone, whether the groups and the other pages are shown.
+  let menu = $state(false);
+  afterNavigate(() => {
+    menu = false;
+  });
 
   // The player follows the account's format, also when settings change it.
   $effect(() => {
@@ -59,8 +64,13 @@
 
 {#if session.me}
   <div class="shell">
-    <aside>
-      <p class="brand">{m.app_name()}</p>
+    <aside class={{ open: menu }}>
+      <div class="top">
+        <p class="brand">{m.app_name()}</p>
+        <button class="menu" type="button" aria-expanded={menu} onclick={() => (menu = !menu)}>
+          {m.menu()}
+        </button>
+      </div>
       <nav>
         <a href="/" aria-current={current('/')}>{m.library()}</a>
       </nav>
@@ -90,6 +100,10 @@
     grid-template-columns: 260px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     height: 100dvh;
+    /* Clear of the notch and the home bar, also with the phone on its side.
+       Zero everywhere else. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
   }
 
   aside {
@@ -107,6 +121,10 @@
     font-weight: 600;
     letter-spacing: -0.025em;
     margin: 0 8px 14px;
+  }
+
+  .menu {
+    display: none;
   }
 
   nav {
@@ -148,15 +166,53 @@
     }
 
     aside {
-      max-height: 36vh;
+      max-height: 70dvh;
+      padding: 8px 10px;
       border-right: 0;
       border-bottom: 1px solid var(--line);
+    }
+
+    /* Closed, only the uploads stay in view. */
+    aside:not(.open) {
+      max-height: 36dvh;
+    }
+
+    aside:not(.open) :global(nav) {
+      display: none;
+    }
+
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      margin: 0 8px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .menu {
+      display: block;
+    }
+
+    .open nav:first-of-type {
+      margin-top: 8px;
     }
 
     .foot {
       flex-direction: row;
       flex-wrap: wrap;
       padding-top: 8px;
+    }
+
+    nav a,
+    nav button {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
     }
 
     main {

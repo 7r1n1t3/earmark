@@ -219,7 +219,7 @@
   {:else}
     <div class="stack">
       <p class="mute">{m.no_password_hint()}</p>
-      <a href="/reset">{m.request_reset_link()}</a>
+      <a class="line" href="/reset">{m.request_reset_link()}</a>
     </div>
   {/if}
 </section>

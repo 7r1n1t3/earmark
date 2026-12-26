@@ -31,7 +31,7 @@
 <AuthCard title={m.app_name()}>
   {#if error}
     <ErrorText code={error} />
-    <a href="/">{m.to_library()}</a>
+    <a class="line" href="/">{m.to_library()}</a>
   {:else}
     <p class="mute">{m.share_opening()}</p>
   {/if}

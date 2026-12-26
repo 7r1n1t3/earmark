@@ -28,7 +28,7 @@
 <AuthCard title={m.reset_title()}>
   {#if done}
     <p class="notice" role="status">{m.password_changed()}</p>
-    <a href="/login">{m.sign_in()}</a>
+    <a class="line" href="/login">{m.sign_in()}</a>
   {:else}
     <form onsubmit={reset}>
       <label>
@@ -38,6 +38,6 @@
       <ErrorText code={error} />
       <button class="primary" disabled={busy}>{m.set_password()}</button>
     </form>
-    <a href="/reset">{m.request_reset_link()}</a>
+    <a class="line" href="/reset">{m.request_reset_link()}</a>
   {/if}
 </AuthCard>

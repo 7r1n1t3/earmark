@@ -36,5 +36,5 @@
       <button class="primary" disabled={busy}>{m.send_link()}</button>
     </form>
   {/if}
-  <a href="/login">{m.back_to_sign_in()}</a>
+  <a class="line" href="/login">{m.back_to_sign_in()}</a>
 </AuthCard>

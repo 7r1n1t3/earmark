@@ -25,11 +25,19 @@ export function signedIn() {
   return goto(takeReturn() ?? '/', { replaceState: true });
 }
 
+const leaving: (() => void)[] = [];
+
+/** Runs `listener` when a user is left behind, by signing out or otherwise. */
+export function beforeSignIn(listener: () => void) {
+  leaving.push(listener);
+}
+
 /**
  * To the sign-in page. A full load, so that it is in the browser's language
  * again and nothing of the user's stays in memory.
  */
 export function toSignIn() {
+  for (const listener of leaving) listener();
   clearLocale();
   location.replace('/login');
 }

@@ -7,5 +7,5 @@
 
 <AuthCard title={m.enrol_title()}>
   <Enrol ondone={signedIn} />
-  <a href="/login">{m.back_to_sign_in()}</a>
+  <a class="line" href="/login">{m.back_to_sign_in()}</a>
 </AuthCard>

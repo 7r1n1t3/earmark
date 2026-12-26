@@ -54,5 +54,5 @@
   {#if google}
     <a class="button" href="/api/auth/google/start" rel="external">{m.sign_in_google()}</a>
   {/if}
-  <a href="/reset">{m.forgot_password()}</a>
+  <a class="line" href="/reset">{m.forgot_password()}</a>
 </AuthCard>

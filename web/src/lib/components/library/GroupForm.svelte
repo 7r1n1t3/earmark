@@ -178,7 +178,7 @@
   }
 
   input[type='color'] {
-    width: 40px;
+    width: 44px;
     height: 28px;
     padding: 1px;
   }

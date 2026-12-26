@@ -260,4 +260,21 @@
   .links span {
     font-size: 12px;
   }
+
+  @media (max-width: 720px), (pointer: coarse) {
+    .links a {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 3px 14px;
+    }
+
+    /* Takes what room the buttons leave, however long the group's name. */
+    .controls select {
+      flex: 1 1 110px;
+      width: 0;
+    }
+  }
 </style>

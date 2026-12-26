@@ -17,6 +17,7 @@
 </script>
 
 <button
+  class="play"
   type="button"
   style:--c={color}
   aria-label={playing ? m.pause({ title }) : m.play({ title })}

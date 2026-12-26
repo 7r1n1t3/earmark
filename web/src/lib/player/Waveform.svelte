@@ -92,6 +92,7 @@
     width: 100%;
     height: 48px;
     cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
     margin-top: 8px;
   }
 </style>

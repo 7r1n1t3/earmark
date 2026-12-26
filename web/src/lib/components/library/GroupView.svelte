@@ -258,4 +258,25 @@
     text-align: center;
     color: var(--mute);
   }
+
+  @media (max-width: 720px), (pointer: coarse) {
+    .crumbs a,
+    h2 a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      min-width: 44px;
+      overflow-wrap: anywhere;
+    }
+
+    h2 a {
+      min-width: 0;
+    }
+
+    h1 {
+      min-width: 0;
+      flex-basis: 100%;
+      font-size: 22px;
+    }
+  }
 </style>

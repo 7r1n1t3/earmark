@@ -103,4 +103,11 @@
   .upload p {
     margin: 0 0 4px;
   }
+
+  @media (max-width: 720px), (pointer: coarse) {
+    nav a,
+    nav button {
+      min-height: 44px;
+    }
+  }
 </style>

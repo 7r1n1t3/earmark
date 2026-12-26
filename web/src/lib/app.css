@@ -169,3 +169,51 @@ label.check {
 .notice {
   margin: 0;
 }
+
+/* Phones and other fingers. */
+@media (max-width: 720px), (pointer: coarse) {
+  button,
+  .button,
+  select,
+  textarea,
+  input:not([type='checkbox'], [type='radio']) {
+    min-height: 44px;
+  }
+
+  button {
+    min-width: 44px;
+  }
+
+  .button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* iOS zooms in on a field with smaller text. */
+  input,
+  select,
+  textarea,
+  label > input,
+  label > select,
+  label > textarea {
+    font-size: 16px;
+  }
+
+  input[type='checkbox'] {
+    width: 22px;
+    height: 22px;
+    flex: none;
+  }
+
+  label.check {
+    min-height: 44px;
+  }
+
+  /* A link that stands on its own line. */
+  a.line {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

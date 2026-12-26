@@ -33,5 +33,5 @@
     <ErrorText code={error} />
     <button class="primary" disabled={busy}>{m.confirm()}</button>
   </form>
-  <a href="/login">{m.back_to_sign_in()}</a>
+  <a class="line" href="/login">{m.back_to_sign_in()}</a>
 </AuthCard>

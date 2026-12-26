@@ -2,8 +2,9 @@
 // Only uploaded files get here; entries have links and nothing to play.
 import { writable } from 'svelte/store';
 import { api, fail } from '$lib/api/client';
-import { adopt } from '$lib/session.svelte';
+import { adopt, beforeSignIn } from '$lib/session.svelte';
 import type { Me } from '$lib/types/Me';
+import { connectMediaSession } from './mediaSession';
 
 export type Format = 'mp3' | 'original';
 
@@ -103,11 +104,20 @@ export function createPlayer({ audio, save, probe }: Deps) {
     if (play) start();
   }
 
-  function toggle() {
+  /** Plays what is on, anew if it failed. */
+  function resume() {
     if (!state.track) return;
     if (state.error) load(state.track, true);
     else if (el().paused) start();
-    else el().pause();
+  }
+
+  function pause() {
+    if (state.track) el().pause();
+  }
+
+  function toggle() {
+    if (state.track && !state.error && !el().paused) pause();
+    else resume();
   }
 
   function play(id: string, list: string[]) {
@@ -163,9 +173,20 @@ export function createPlayer({ audio, save, probe }: Deps) {
     save(format).catch(() => {});
   }
 
+  /** Lets go of the track that is on. */
+  function unload() {
+    if (!state.track) return;
+    pending = null;
+    set({ track: null, playing: false, time: 0, duration: 0, error: null });
+    el().pause();
+    el().removeAttribute('src');
+  }
+
   return {
     subscribe: store.subscribe,
     play,
+    resume,
+    pause,
     toggle,
     skip,
     seek,
@@ -180,11 +201,13 @@ export function createPlayer({ audio, save, probe }: Deps) {
     },
     forget(id: string) {
       tracks.delete(id);
-      if (state.track?.id !== id) return;
-      pending = null;
-      set({ track: null, playing: false, time: 0, duration: 0, error: null });
-      el().pause();
-      el().removeAttribute('src');
+      if (state.track?.id === id) unload();
+    },
+    /** Silent and empty, as for someone who has signed out. */
+    stop() {
+      tracks.clear();
+      queue = [];
+      unload();
     }
   };
 }
@@ -204,3 +227,8 @@ export const player = createPlayer({
     }
   }
 });
+
+beforeSignIn(player.stop);
+if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+  connectMediaSession(player, navigator.mediaSession, MediaMetadata);
+}
