@@ -14,6 +14,7 @@ use std::{
 
 use async_trait::async_trait;
 use music_library::{
+    api::catalogue::Catalogue,
     app,
     auth::password,
     config::Auth,
@@ -99,7 +100,14 @@ impl TestApp {
         // The server's public URL is the loopback address it listens on.
         let storage_dir = TempDir::new();
         let storage = Storage::fs(&storage_dir.0).expect("temporary storage");
-        let mut state = AppState::new(pool.clone(), base_url.clone(), &auth_config(), storage);
+        let catalogue = no_catalogue();
+        let mut state = AppState::new(
+            pool.clone(),
+            base_url.clone(),
+            &auth_config(),
+            storage,
+            catalogue,
+        );
         change(&mut state);
         let outbox = Arc::new(Outbox::default());
         let jobs = music_library::jobs(&state, outbox.clone());
@@ -236,6 +244,12 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// A catalogue on the discard port, so that no test reaches the real one. A
+/// test that needs answers puts its own stand-in in the state.
+pub fn no_catalogue() -> Catalogue {
+    Catalogue::new("tests@example.com", "http://127.0.0.1:9")
 }
 
 fn auth_config() -> Auth {

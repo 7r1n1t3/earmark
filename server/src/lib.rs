@@ -81,6 +81,15 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         )
         .route("/items/{id}/restore", post(api::items::restore))
         .route("/items/{id}/comment", put(api::comments::put))
+        .route("/catalogue/search", get(api::catalogue::search))
+        .route(
+            "/groups/{id}/items/from-catalogue",
+            post(api::catalogue::add),
+        )
+        .route(
+            "/items/{id}/refresh-links",
+            post(api::catalogue::refresh_links),
+        )
         .route(
             "/trash",
             get(api::items::trash).delete(api::items::empty_trash),

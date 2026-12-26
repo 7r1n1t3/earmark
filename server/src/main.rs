@@ -9,6 +9,7 @@ use std::{
 };
 
 use music_library::{
+    api::catalogue::{self, Catalogue},
     app,
     auth::{password, totp},
     config::{self, Config},
@@ -82,7 +83,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!("listening on http://{}", listener.local_addr()?);
-    let state = AppState::new(db, config.server.public_url, &config.auth, storage);
+    let musicbrainz = Catalogue::new(&config.catalogue.contact, catalogue::MUSICBRAINZ);
+    let state = AppState::new(
+        db,
+        config.server.public_url,
+        &config.auth,
+        storage,
+        musicbrainz,
+    );
     let jobs = music_library::jobs(&state, Arc::new(mailer));
     tokio::spawn(async move { jobs.work().await });
     let router = app(state, "../web/build".as_ref());
@@ -167,7 +175,7 @@ fn read_password() -> Result<String, Box<dyn Error>> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-/// Expired sessions and trash, hourly, starting now.
+/// Expired sessions, trash and catalogue answers, hourly, starting now.
 async fn clean_up(db: PgPool) {
     let mut hourly = tokio::time::interval(Duration::from_secs(3600));
     loop {
@@ -177,6 +185,9 @@ async fn clean_up(db: PgPool) {
         }
         if let Err(e) = purge::expired(&db).await {
             eprintln!("cannot purge the trash: {}", describe(&e));
+        }
+        if let Err(e) = catalogue::purge_cache(&db).await {
+            eprintln!("cannot purge the catalogue cache: {}", describe(&e));
         }
     }
 }

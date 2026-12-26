@@ -1,5 +1,6 @@
 use serde::{Deserialize, Deserializer};
 
+pub mod catalogue;
 pub mod client_ip;
 pub mod comments;
 pub mod groups;

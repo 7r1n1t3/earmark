@@ -17,11 +17,11 @@ use crate::{
     state::AppState,
 };
 
-const MAX_TEXT_CHARS: usize = 500;
-const MAX_TYPE_CHARS: usize = 40;
-const MAX_LINKS: usize = 50;
+pub(crate) const MAX_TEXT_CHARS: usize = 500;
+pub(crate) const MAX_TYPE_CHARS: usize = 40;
+pub(crate) const MAX_LINKS: usize = 50;
 const MAX_LABEL_CHARS: usize = 100;
-const MAX_URL_BYTES: usize = 2000;
+pub(crate) const MAX_URL_BYTES: usize = 2000;
 
 const NOT_FOUND: AppError = AppError(StatusCode::NOT_FOUND, "not_found");
 const FORBIDDEN: AppError = AppError(StatusCode::FORBIDDEN, "forbidden");
@@ -199,23 +199,25 @@ pub struct NewLink {
     direct: Option<bool>,
 }
 
+/// The services known by name, after the prototype.
+pub(crate) const SERVICES: &[(&str, &str)] = &[
+    ("spotify.com", "Spotify"),
+    ("music.apple.com", "Apple Music"),
+    ("itunes.apple.com", "iTunes"),
+    ("music.youtube.com", "YouTube Music"),
+    ("youtube.com", "YouTube"),
+    ("youtu.be", "YouTube"),
+    ("deezer.com", "Deezer"),
+    ("tidal.com", "Tidal"),
+    ("bandcamp.com", "Bandcamp"),
+    ("soundcloud.com", "SoundCloud"),
+    ("rateyourmusic.com", "RYM"),
+    ("music.amazon.", "Amazon Music"),
+    ("qobuz.com", "Qobuz"),
+];
+
 /// What the address is called, after `labelFor` in the prototype.
 pub(crate) fn label_for(url: &Url) -> String {
-    const SERVICES: &[(&str, &str)] = &[
-        ("spotify.com", "Spotify"),
-        ("music.apple.com", "Apple Music"),
-        ("itunes.apple.com", "iTunes"),
-        ("music.youtube.com", "YouTube Music"),
-        ("youtube.com", "YouTube"),
-        ("youtu.be", "YouTube"),
-        ("deezer.com", "Deezer"),
-        ("tidal.com", "Tidal"),
-        ("bandcamp.com", "Bandcamp"),
-        ("soundcloud.com", "SoundCloud"),
-        ("rateyourmusic.com", "RYM"),
-        ("music.amazon.", "Amazon Music"),
-        ("qobuz.com", "Qobuz"),
-    ];
     let host = url.host_str().unwrap_or_default();
     let is = |domain: &str| {
         if domain.ends_with('.') {
@@ -256,26 +258,32 @@ fn check_links(links: Vec<NewLink>) -> Result<Vec<Link>, AppError> {
         .collect()
 }
 
-/// Replaces the item's links, keeping their order.
+/// Replaces the item's links, keeping their order. An address the catalogue
+/// had supplied stays marked as its own, so that editing an item and sending
+/// all its links back does not make them the user's.
 pub(crate) async fn set_links(
     tx: &mut PgConnection,
     item: Uuid,
     links: &[Link],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM item_links WHERE item_id = $1")
-        .bind(item)
-        .execute(&mut *tx)
-        .await?;
+    let from_catalogue: Vec<Option<String>> = sqlx::query_scalar(
+        "DELETE FROM item_links WHERE item_id = $1
+         RETURNING CASE WHEN from_catalogue THEN url END",
+    )
+    .bind(item)
+    .fetch_all(&mut *tx)
+    .await?;
     for (position, link) in (0i32..).zip(links) {
         sqlx::query(
-            "INSERT INTO item_links (item_id, position, label, url, direct)
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO item_links (item_id, position, label, url, direct, from_catalogue)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(item)
         .bind(position)
         .bind(&link.label)
         .bind(&link.url)
         .bind(link.direct)
+        .bind(from_catalogue.iter().flatten().any(|url| *url == link.url))
         .execute(&mut *tx)
         .await?;
     }
