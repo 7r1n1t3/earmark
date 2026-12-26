@@ -1,0 +1,10 @@
+# Commits follow https://www.conventionalcommits.org
+# After cloning, run: cog install-hook --all
+tag_prefix = "v"
+ignore_merge_commits = true
+
+[git_hooks.commit-msg]
+script = """#!/bin/sh
+set -e
+cog verify --file "$1"
+"""

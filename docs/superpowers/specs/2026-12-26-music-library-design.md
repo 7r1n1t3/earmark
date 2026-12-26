@@ -51,10 +51,10 @@ Only the admin (you) can invite people. The first admin account is created from 
 2. The person sets a password and enrols an authenticator app, or signs up with Google. A Google sign-up needs a verified address that matches the invite.
 3. On later password sign-ins, the session counts as signed in only after the 6-digit code or a one-time recovery code.
 
-- 2FA is required for password accounts and optional for Google-only accounts. An account that has turned it on for Google is asked there too.
+- 2FA is required for password accounts and optional for Google sign-ins. Anyone can turn it on for Google in account settings, enrolling an authenticator then if they have none, and is asked for a code there too.
 - Google is linked only through an invite or from account settings, never by matching email alone.
 - Passwords are hashed with Argon2; authenticator secrets are encrypted in the database.
-- Sign-in, code and reset attempts are rate limited. Changing a password ends other sessions.
+- Sign-in, code and reset attempts are rate limited. Each account gets at most 10 wrong 2FA codes in 15 minutes, across sign-ins. Changing a password ends other sessions.
 - A password reset keeps 2FA. If the codes are lost too, the admin resets it.
 - Session cookies are HttpOnly, Secure and SameSite=Lax, and every change request has its origin checked.
 
@@ -71,7 +71,7 @@ A group’s owner creates a reader link or an editor link. An invited person ope
 | Change groups, share, manage members | Yes | No | No |
 | Empty the trash | Yes | No | No |
 
-Removed items and groups stay in the trash for 30 days. Where someone has two roles through nested shares, the higher one applies. The server checks permission on every request, including each audio request.
+Removed items and groups stay in the trash for 30 days. Whoever may remove an item may restore it; only owners restore groups. Where someone has two roles through nested shares, the higher one applies. The server checks permission on every request, including each audio request.
 
 ## Data model
 
@@ -107,8 +107,6 @@ Access tokens are stored only as hashes. Audio never goes into Postgres.
 ## Catalogue
 
 The server queries MusicBrainz, at no more than one request a second, and caches results. Direct links come from MusicBrainz; other services get search links. RYM is link-only.
-
-A one-time importer reads a backup from the single-file app into your account.
 
 ## Languages
 
@@ -179,7 +177,7 @@ Each stage ends with something you can run and try.
 3. **Library:** groups, entries, comments, catalogue search.
 4. **Audio:** resumable upload, Storage Box, conversion, waveforms, player.
 5. **Sharing:** links, roles, trash.
-6. **Finish:** phone install, importer, backups, deployment guide.
+6. **Finish:** phone install, database backups, deployment guide.
 
 Tests run against a real Postgres. Every cell of the permissions table and every sign-in path gets one. Storage is tested against a local folder, then once against your box.
 

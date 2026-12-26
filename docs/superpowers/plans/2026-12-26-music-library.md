@@ -23,6 +23,7 @@
 - Cookies HttpOnly, Secure, SameSite=Lax; state-changing requests require a matching `Origin`.
 - Tokens stored only as SHA-256 hashes. TOTP secrets encrypted with `auth.secret_key`.
 - Non-members get 404 for a group or item, never 403.
+- Commit messages follow Conventional Commits, checked with cocogitto (`cog`). No attribution trailers.
 
 ## Review Focus
 
@@ -37,7 +38,7 @@
 ```
 server/src/  main.rs config.rs state.rs error.rs i18n.rs mail.rs perm.rs storage.rs
              auth/{mod,password,totp,invite,google}.rs
-             api/{groups,items,comments,catalogue,uploads,stream,share,import,me}.rs
+             api/{groups,items,comments,catalogue,uploads,stream,share,me}.rs
              jobs/{mod,process_audio,purge}.rs
 server/migrations/   server/locales/   server/tests/{common/mod.rs, *.rs}
 web/src/lib/{api,player,types}/   web/src/routes/   web/messages/{locale}.json   web/e2e/
@@ -50,7 +51,7 @@ All `cargo` commands run in `server/`, all `npm` commands in `web/`. Server test
 
 ### Task 1: Skeleton and configuration
 
-**Files:** Create `server/Cargo.toml`, `src/{main,config,error}.rs`, `web/` (SvelteKit, `adapter-static`, SPA fallback), `config.example.toml`, `deploy/compose.yml` (Postgres for development). Test `server/tests/config.rs`. Keep the existing `docs/` folder.
+**Files:** Create `server/Cargo.toml`, `src/{main,config,error}.rs`, `web/` (SvelteKit, `adapter-static`, SPA fallback), `config.example.toml`, `deploy/compose.dev.yml` (Postgres for development). Test `server/tests/config.rs`. Keep the existing `docs/` folder.
 
 **Interfaces:** Produces `Config::load(path: &Path) -> Result<Config, ConfigError>` with sections exactly as in the spec's TOML; env override `APP__SECTION__KEY`. `AppError(StatusCode, &'static str)` implements `IntoResponse`.
 
@@ -61,6 +62,7 @@ All `cargo` commands run in `server/`, all `npm` commands in `web/`. Server test
 #[test] fn google_section_is_optional() { assert!(cfg.auth.google.is_none()); }
 ```
 - [ ] `cargo test --test config`; expect FAIL (no `Config`).
+- [ ] Pin `tower-sessions-sqlx-store = "=0.15.0"` (0.15.1 needs tower-sessions-core 0.15, which `axum-login` 0.18 does not use). Stay on SvelteKit 2 (`^2`).
 - [ ] Implement with the `figment` crate; `main` serves `GET /api/health` and `web/build` with SPA fallback.
 - [ ] `cargo test && (cd ../web && npm run build)`; expect PASS. Commit.
 
@@ -69,7 +71,7 @@ All `cargo` commands run in `server/`, all `npm` commands in `web/`. Server test
 **Files:** Create `server/migrations/0001_init.sql`, `src/state.rs`, `tests/common/mod.rs`, `tests/schema.rs`.
 
 **Interfaces:** Produces the tables (uuid ids, `timestamptz`, `citext` emails):
-`users(id,email unique,name,password_hash null,is_admin,locale,stream_format,totp_on_google,session_key bytea)`, `oauth_identities(user_id,provider,subject; unique(provider,subject))`, `totp(user_id pk,secret_enc,confirmed_at null,last_step null)`, `recovery_codes(user_id,hash,used_at)`, `invites(id,email,hash,locale,expires_at,used_at)`, `email_tokens(user_id,hash,expires_at,used_at)`, `groups(id,owner_id,parent_id,name,color null,note,deleted_at)`, `share_links(id,group_id,role,hash,expires_at null,revoked_at)`, `memberships(group_id,user_id,role; pk)`, `items(id,group_id,added_by,kind,type,title,artist,year,mbid,entity,cover_url,created_at,deleted_at)`, `item_links(item_id,label,url,direct)`, `comments(item_id,user_id,body,updated_at; pk(item_id,user_id))`, `files(id,item_id,variant,path,bytes,sha256,mime,duration,peaks real[],status)`, `uploads(id,user_id,group_id,filename,size,received,expires_at)`, `jobs(id,kind,payload jsonb,attempts,run_after,locked_at,error)`, `catalogue_cache(key pk,body jsonb,fetched_at)`.
+`users(id,email unique,name,password_hash null,is_admin,locale,stream_format,totp_on_google,session_key bytea)`, `oauth_identities(user_id,provider,subject; unique(provider,subject))`, `totp(user_id pk,secret_enc,confirmed_at null,last_step null)`, `recovery_codes(user_id,hash,used_at)`, `invites(id,email,hash,locale,expires_at,used_at)`, `email_tokens(user_id,hash,expires_at,used_at)`, `groups(id,owner_id,parent_id,name,color null,note,deleted_at)`, `share_links(id,group_id,role,hash,expires_at null,revoked_at)`, `memberships(group_id,user_id,role; pk)`, `items(id,group_id,added_by,kind,type,title,artist,year,mbid,entity,cover_url,created_at,deleted_at)`, `item_links(item_id,label,url,direct)`, `comments(item_id,user_id,body,updated_at; pk(item_id,user_id))`, `files(id,item_id,variant,path,bytes,sha256,mime,duration,peaks real[],status)`, `uploads(id,user_id,group_id,filename,size,received,expires_at)`, `jobs(id,kind,payload jsonb,attempts,run_after,locked_at,error)`, `catalogue_cache(key pk,body jsonb,fetched_at)`. The session table comes from the session store's own migration, run at startup and by the harness.
 `TestApp::spawn(pool: PgPool) -> TestApp` with `client() -> Client` (cookie jar), `admin() -> Client`, `member(email: &str) -> Client`, `mail() -> Vec<SentMail>`; fs storage in a temp dir.
 
 - [ ] Write tests: inserting a second `user@x.com` as `User@X.com` fails; deleting a group row cascades to items, comments and files rows.
@@ -105,7 +107,7 @@ Every later task adds its strings to all seven files; these parity tests enforce
 
 **Files:** Create `src/auth/totp.rs`, `tests/totp.rs`.
 
-**Interfaces:** `POST /api/auth/totp/enroll` → `{otpauth_url, secret}`; `POST /api/auth/totp/confirm {code}` → `{recovery_codes: [String; 10]}`; `POST /api/auth/totp/verify {code}` (6-digit or recovery). CLI `app reset-2fa <email>`. `fn check_code(secret: &[u8], code: &str, now: u64, last_step: Option<u64>) -> Option<u64>`.
+**Interfaces:** `POST /api/auth/totp/enroll` → `{otpauth_url, secret}`; `POST /api/auth/totp/confirm {code}` → `{recovery_codes: [String; 10]}`; `POST /api/auth/totp/verify {code}` (6-digit or recovery). CLI `app reset-2fa <email>`. `fn check_code(secret: &[u8], code: &str, now: u64, last_step: Option<u64>) -> Option<u64>`. The 11th wrong code for one account within 15 minutes, counted across logins, gives `429 too_many_attempts`.
 
 - [ ] Write tests:
 ```rust
@@ -114,14 +116,14 @@ assert!(check_code(&s, &code_at(T - 90), T, None).is_none());
 let step = check_code(&s, &code_at(T), T, None).unwrap();
 assert!(check_code(&s, &code_at(T), T, Some(step)).is_none());
 ```
-plus: a recovery code works once; 5 wrong codes discard the pending login.
+plus: a recovery code works once; 5 wrong codes discard the pending login; signing in again does not reset the per-account limit.
 - [ ] `cargo test --test totp`; FAIL, implement (30 s step, skew 1, secret sealed with XChaCha20-Poly1305), PASS. Commit.
 
 ### Task 6: Invites, reset and email
 
-**Files:** Create `src/mail.rs`, `src/auth/invite.rs`, `tests/invite.rs`.
+**Files:** Create `src/mail.rs`, `src/auth/invite.rs`, `src/jobs/mod.rs`, `tests/invite.rs`.
 
-**Interfaces:** `trait Mailer { async fn send(&self, to: &str, locale: Locale, mail: Mail) -> Result<()> }`; `enum Mail { Invite{url}, Reset{url} }`. `POST /api/admin/invites {email,locale}`; `POST /api/auth/invite/{token} {name,password}`; `POST /api/auth/reset {email}`; `POST /api/auth/reset/{token} {password}`; `POST /api/me/password`. CLI `app mail-test <to>`.
+**Interfaces:** `trait Mailer { async fn send(&self, to: &str, locale: Locale, mail: Mail) -> Result<()> }`; `enum Mail { Invite{url}, Reset{url} }`. `POST /api/admin/invites {email,locale}`; `POST /api/auth/invite/{token} {name,password}`; `POST /api/auth/reset {email}`; `POST /api/auth/reset/{token} {password}`; `POST /api/me/password`. CLI `app mail-test <to>`. Produces `Jobs::enqueue(kind, payload)`; the worker claims with `FOR UPDATE SKIP LOCKED`, backoff 1, 5, 30 min.
 
 - [ ] Write tests: non-admin invite gives 404; invite mail for `de` has the German subject; token works once and fails after 72 h (`invite_invalid`); reset for an unknown email returns 200 and sends nothing; the 6th reset request for one address within an hour sends nothing; after a reset, older sessions get 401 and TOTP is still required; password under 10 characters gives `password_too_short`.
 - [ ] `cargo test --test invite`; FAIL, implement (lettre, `starttls` or `tls` from config; sending goes through `jobs`), PASS. Commit.
@@ -130,9 +132,9 @@ plus: a recovery code works once; 5 wrong codes discard the pending login.
 
 **Files:** Create `src/auth/google.rs`, `tests/google.rs` (fake provider on a local port; endpoints injectable).
 
-**Interfaces:** `GET /api/auth/google/start?invite=<token>`; `GET /api/auth/google/callback`; `POST /api/me/google/link`; `DELETE /api/me/google`.
+**Interfaces:** `GET /api/auth/google/start?invite=<token>`; `GET /api/auth/google/callback`; `POST /api/me/google/link`; `DELETE /api/me/google`. 2FA is optional for Google sign-ins: `PATCH /api/me {totp_on_google}` turns it on or off, and `totp/enroll` and `totp/confirm` also serve a signed-in user with no authenticator. Turning it on without a confirmed authenticator gives `totp_not_enrolled`.
 
-- [ ] Write tests: uninvited Google user gets `invite_required`; `email_verified=false` is refused; invite `Ann@x.com` accepts Google `ann@x.com`; an existing password account with the same email is not auto-linked; wrong `state` is refused; with `totp_on_google` the callback leads to `next=totp`; cannot unlink if no password is set; routes are 404 without `[auth.google]`.
+- [ ] Write tests: uninvited Google user gets `invite_required`; `email_verified=false` is refused; invite `Ann@x.com` accepts Google `ann@x.com`; an existing password account with the same email is not auto-linked; wrong `state` is refused; with `totp_on_google` the callback leads to `next=totp`; without it the user is signed in; a Google-only user can enrol and turn it on; cannot unlink if no password is set; routes are 404 without `[auth.google]`.
 - [ ] `cargo test --test google`; FAIL, implement (oauth2 with PKCE, then the userinfo endpoint), PASS. Commit.
 
 ### Task 8: Groups and permissions
@@ -146,9 +148,9 @@ plus: a recovery code works once; 5 wrong codes discard the pending login.
 
 ### Task 9: Items, comments, trash
 
-**Files:** Create `src/api/{items,comments}.rs`, `src/jobs/{mod,purge}.rs`, `tests/items.rs`.
+**Files:** Create `src/api/{items,comments}.rs`, `src/jobs/purge.rs`, `src/storage.rs`, `tests/items.rs`.
 
-**Interfaces:** `GET /api/groups/{id}/items`, `POST /api/groups/{id}/items`, `PATCH|DELETE /api/items/{id}`, `POST /api/items/{id}/restore`, `PUT /api/items/{id}/comment {body}`, `GET /api/trash`, `DELETE /api/trash` (owner). `Jobs::enqueue(kind, payload)`; worker claims with `FOR UPDATE SKIP LOCKED`, backoff 1, 5, 30 min.
+**Interfaces:** `GET /api/groups/{id}/items`, `POST /api/groups/{id}/items`, `PATCH|DELETE /api/items/{id}`, `POST /api/items/{id}/restore`, `PUT /api/items/{id}/comment {body}`, `GET /api/trash`, `DELETE /api/trash` (owner). Restoring an item needs the same right as removing it; only owners restore groups. `Storage { put(path, local: &Path), read(path, range: Range<u64>) -> ByteStream, delete(path) }` over opendal, with the fs and SFTP backends.
 
 - [ ] Write one table-driven test covering every cell of the spec's permission table for owner, editor, reader and stranger. Also: `javascript:` link gives `bad_url`; two users' comments coexist with names; moving an item needs own item plus Editor on both groups (owner may move any); purge removes rows and files older than 30 days only.
 - [ ] `cargo test --test items`; FAIL, implement, PASS. Commit.
@@ -164,9 +166,9 @@ plus: a recovery code works once; 5 wrong codes discard the pending login.
 
 ### Task 11: Storage and resumable upload
 
-**Files:** Create `src/storage.rs`, `src/api/uploads.rs`, `tests/uploads.rs`.
+**Files:** Create `src/api/uploads.rs`, `tests/uploads.rs`. Modify `src/storage.rs` as needed.
 
-**Interfaces:** `Storage { put(path, local: &Path), read(path, range: Range<u64>) -> ByteStream, delete(path) }` over opendal. Paths are `audio/<file_id>/<variant>`. `POST /api/groups/{id}/uploads {filename,size}`; `PATCH /api/uploads/{id}` with `Upload-Offset` header; `GET /api/uploads/{id}` → `{received}`.
+**Interfaces:** Uses `Storage` from Task 9. Paths are `audio/<file_id>/<variant>`. `POST /api/groups/{id}/uploads {filename,size}`; `PATCH /api/uploads/{id}` with `Upload-Offset` header; `GET /api/uploads/{id}` → `{received}`.
 
 - [ ] Write tests: two chunks assemble to an identical SHA-256; wrong offset gives `409 offset_mismatch` with `received`; size over 500 MB gives `file_too_large`; a `.mp3` containing a PNG gives `unsupported_audio`; `"../Ünï 曲.flac"` keeps title `Ünï 曲` and writes only under `audio/`; failing storage gives 503 and leaves no `files` row; a reader cannot upload.
 - [ ] `cargo test --test uploads`; FAIL, implement (type from content via lofty; 6-permit semaphore; expired partial uploads removed by the purge job), PASS. Commit.
@@ -200,7 +202,7 @@ plus: a recovery code works once; 5 wrong codes discard the pending login.
 
 ### Task 15: Web sign-in screens
 
-**Files:** Create `web/src/lib/api/client.ts`, routes `login`, `totp`, `enroll`, `invite/[token]`, `reset`, `share/[token]`, `settings`, `admin`; `web/e2e/auth.spec.ts`. Types generated by ts-rs into `web/src/lib/types/`.
+**Files:** Create `web/src/lib/api/client.ts`, routes `login`, `totp`, `enroll`, `invite/[token]`, `reset`, `share/[token]`, `settings` (including the 2FA-for-Google switch), `admin`; `web/e2e/auth.spec.ts`. The server gets an `e2e` cargo feature, off by default and never in release builds, that swaps in capture mail (readable by the tests), fs storage and fake providers. Types generated by ts-rs into `web/src/lib/types/`.
 
 **Interfaces:** `api<T>(method, path, body?): Promise<T>` throws `ApiError{code}`; `errorText(code): string`.
 
@@ -223,16 +225,7 @@ plus: a recovery code works once; 5 wrong codes discard the pending login.
 - [ ] Write tests at 390×844: no horizontal scroll on any route in German (longest strings); player and seek reachable; manifest is valid; `navigator.mediaSession.metadata.title` equals the track title.
 - [ ] `npx playwright test mobile`; FAIL, implement, PASS. Commit.
 
-### Task 18: Importer
-
-**Files:** Create `src/api/import.rs`, `tests/import.rs`, settings upload control.
-
-**Interfaces:** `POST /api/import` accepts a `.musiclib` file through the upload protocol: `MLIB1`, u32 big-endian header length, JSON `{groups,items,blobs}`, then blob bytes in order.
-
-- [ ] Write tests: fixture yields the same tree, colours, links and audio; `comment` becomes the importer's comment; truncated file gives `import_invalid` and changes nothing; importing twice creates no duplicates (map old ids with UUIDv5 per user).
-- [ ] `cargo test --test import`; FAIL, implement, PASS. Commit.
-
-### Task 19: Deployment and backups
+### Task 18: Deployment and backups
 
 **Files:** Create `deploy/{Dockerfile,Caddyfile,backup.sh,compose.yml}`, `README.md`.
 
