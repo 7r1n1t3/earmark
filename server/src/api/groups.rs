@@ -2,6 +2,7 @@
 //! everything under a group has the same owner.
 
 use std::collections::{HashMap, HashSet};
+use ts_rs::TS;
 
 use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,8 @@ const MAX_NOTE_CHARS: usize = 2000;
 const NOT_FOUND: AppError = AppError(StatusCode::NOT_FOUND, "not_found");
 
 /// A group as one user sees it.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Group {
     id: Uuid,
     /// Null at the top, and where the user may not see the parent.

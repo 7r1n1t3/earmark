@@ -3,6 +3,7 @@
 use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, types::Uuid};
+use ts_rs::TS;
 
 use crate::{
     auth::{self, AuthSession, AuthUser, password, totp},
@@ -20,10 +21,12 @@ pub(crate) fn is_valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
 pub struct Me {
     name: String,
     locale: String,
+    #[ts(type = "\"mp3\" | \"original\"")]
     stream_format: String,
     totp_on_google: bool,
     google_linked: bool,

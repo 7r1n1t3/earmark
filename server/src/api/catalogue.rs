@@ -3,6 +3,7 @@
 //! second, and answers are kept for 30 days. Rate Your Music is only linked to.
 
 use std::time::{Duration, Instant};
+use ts_rs::TS;
 
 use axum::{
     Json,
@@ -425,7 +426,8 @@ pub struct Search {
 }
 
 /// One row of the search results.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Match {
     mbid: Uuid,
     entity: &'static str,

@@ -7,6 +7,7 @@ pub mod password;
 pub mod totp;
 
 use std::fmt;
+use ts_rs::TS;
 
 use axum::{
     Json,
@@ -257,8 +258,10 @@ pub struct Login {
 }
 
 /// What the client has to do next.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Next {
+    #[ts(type = "\"totp\" | \"enroll\"")]
     next: &'static str,
 }
 

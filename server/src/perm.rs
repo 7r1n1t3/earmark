@@ -4,12 +4,14 @@
 use axum::http::StatusCode;
 use serde::Serialize;
 use sqlx::{PgExecutor, types::Uuid};
+use ts_rs::TS;
 
 use crate::error::AppError;
 
 /// What someone may do with a group; a higher role may do all a lower one may.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum Role {
     Reader,
     Editor,

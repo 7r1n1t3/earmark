@@ -1,0 +1,219 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { page } from '$app/state';
+  import { api, errorCode } from '$lib/api/client';
+  import type { LinkUrl } from '$lib/types/LinkUrl';
+  import type { Me } from '$lib/types/Me';
+  import type { Providers } from '$lib/types/Providers';
+  import { adopt, session } from '$lib/session.svelte';
+  import { locales } from '$lib/i18n';
+  import { languageName } from '$lib/languages';
+  import { m } from '$lib/paraglide/messages.js';
+  import Enrol from '$lib/components/Enrol.svelte';
+  import ErrorText from '$lib/components/ErrorText.svelte';
+
+  type Section = 'profile' | 'password' | 'google';
+
+  const me = $derived(session.me!);
+
+  let name = $state(session.me!.name);
+  let locale = $state(session.me!.locale);
+  let format = $state(session.me!.stream_format);
+  let currentPassword = $state('');
+  let newPassword = $state('');
+  let google = $state(false);
+  let enrolling = $state(false);
+  let busy = $state(false);
+
+  // What the last action came to, shown where it was taken. Linking Google
+  // comes back here with the code of what went wrong.
+  const linkError = page.url.searchParams.get('error');
+  let error = $state<{ at: Section; code: string } | null>(
+    linkError ? { at: 'google', code: linkError } : null
+  );
+  let notice = $state<{ at: Section; text: string } | null>(null);
+
+  onMount(async () => {
+    try {
+      google = (await api<Providers>('GET', '/auth/providers')).google;
+    } catch (thrown) {
+      error = { at: 'google', code: errorCode(thrown) };
+    }
+  });
+
+  async function run(at: Section, action: () => Promise<unknown>) {
+    busy = true;
+    error = null;
+    notice = null;
+    try {
+      await action();
+    } catch (thrown) {
+      error = { at, code: errorCode(thrown) };
+    }
+    busy = false;
+  }
+
+  async function change(changes: Record<string, unknown>) {
+    // Reloads the page if the language changed.
+    adopt(await api<Me>('PATCH', '/me', changes));
+  }
+
+  function save(event: SubmitEvent) {
+    event.preventDefault();
+    run('profile', async () => {
+      await change({ name, locale, stream_format: format });
+      name = me.name;
+      notice = { at: 'profile', text: m.saved() };
+    });
+  }
+
+  function changePassword(event: SubmitEvent) {
+    event.preventDefault();
+    run('password', async () => {
+      await api<void>('POST', '/me/password', {
+        current_password: currentPassword,
+        new_password: newPassword
+      });
+      currentPassword = '';
+      newPassword = '';
+      notice = { at: 'password', text: m.password_changed() };
+    });
+  }
+
+  function link() {
+    run('google', async () => {
+      location.assign((await api<LinkUrl>('POST', '/me/google/link')).url);
+    });
+  }
+
+  function unlink() {
+    run('google', async () => {
+      await api<void>('DELETE', '/me/google');
+      adopt(await api<Me>('GET', '/me'));
+    });
+  }
+
+  function askForCode(input: HTMLInputElement) {
+    run('google', async () => {
+      try {
+        await change({ totp_on_google: input.checked });
+        notice = { at: 'google', text: m.saved() };
+      } catch (thrown) {
+        // The box shows what the server has, not what was clicked.
+        input.checked = me.totp_on_google;
+        if (errorCode(thrown) !== 'totp_not_enrolled') throw thrown;
+        enrolling = true;
+      }
+    });
+  }
+
+  function enrolled() {
+    enrolling = false;
+    run('google', async () => {
+      await change({ totp_on_google: true });
+      notice = { at: 'google', text: m.saved() };
+    });
+  }
+</script>
+
+{#snippet outcome(at: Section)}
+  {#if error?.at === at}
+    <ErrorText code={error.code} />
+  {/if}
+  {#if notice?.at === at}
+    <p class="notice" role="status">{notice.text}</p>
+  {/if}
+{/snippet}
+
+<h1>{m.settings()}</h1>
+
+<section>
+  <h2>{m.profile()}</h2>
+  <form onsubmit={save}>
+    <label>
+      {m.name()}
+      <input bind:value={name} autocomplete="name" required />
+    </label>
+    <label>
+      {m.language()}
+      <select bind:value={locale}>
+        {#each locales as code (code)}
+          <option value={code}>{languageName(code)}</option>
+        {/each}
+      </select>
+    </label>
+    <label>
+      {m.playback_format()}
+      <select bind:value={format}>
+        <option value="mp3">{m.format_mp3()}</option>
+        <option value="original">{m.format_original()}</option>
+      </select>
+    </label>
+    {@render outcome('profile')}
+    <button class="primary" disabled={busy}>{m.save()}</button>
+  </form>
+</section>
+
+<section>
+  <h2>{m.password()}</h2>
+  {#if me.has_password}
+    <form onsubmit={changePassword}>
+      <label>
+        {m.current_password()}
+        <input
+          type="password"
+          bind:value={currentPassword}
+          autocomplete="current-password"
+          required
+        />
+      </label>
+      <label>
+        {m.new_password()}
+        <input type="password" bind:value={newPassword} autocomplete="new-password" required />
+      </label>
+      {@render outcome('password')}
+      <button disabled={busy}>{m.change_password()}</button>
+    </form>
+  {:else}
+    <div class="stack">
+      <p class="mute">{m.no_password_hint()}</p>
+      <a href="/reset">{m.request_reset_link()}</a>
+    </div>
+  {/if}
+</section>
+
+{#if google}
+  <section>
+    <h2>{m.google_account()}</h2>
+    <div class="stack">
+      {#if me.google_linked}
+        <p class="mute">{m.google_linked()}</p>
+        <button type="button" onclick={unlink} disabled={busy}>{m.google_unlink()}</button>
+      {:else}
+        <button type="button" onclick={link} disabled={busy}>{m.google_link()}</button>
+      {/if}
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={me.totp_on_google}
+          disabled={busy || enrolling}
+          onchange={(event) => askForCode(event.currentTarget)}
+        />
+        {m.totp_on_google()}
+      </label>
+      {#if enrolling}
+        <h2>{m.enrol_title()}</h2>
+        <Enrol ondone={enrolled} />
+      {/if}
+      {@render outcome('google')}
+    </div>
+  </section>
+{:else if error?.at === 'google'}
+  <ErrorText code={error.code} />
+{/if}
+
+<style>
+  section {
+    max-width: 420px;
+  }
+</style>

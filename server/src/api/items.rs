@@ -2,6 +2,7 @@
 //! [`crate::api::uploads`]; here only entries are.
 
 use std::collections::HashMap;
+use ts_rs::TS;
 
 use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
@@ -27,12 +28,14 @@ const NOT_FOUND: AppError = AppError(StatusCode::NOT_FOUND, "not_found");
 const FORBIDDEN: AppError = AppError(StatusCode::FORBIDDEN, "forbidden");
 
 /// An item with its links and everyone's comments.
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
 pub struct Item {
     id: Uuid,
     group_id: Uuid,
     added_by: Uuid,
     /// `file` or `entry`.
+    #[ts(type = "\"file\" | \"entry\"")]
     kind: String,
     r#type: String,
     title: String,
@@ -44,6 +47,7 @@ pub struct Item {
     created_at: String,
     /// Present only for an item in the trash.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     deleted_at: Option<String>,
     #[sqlx(skip)]
     links: Vec<Link>,
@@ -51,7 +55,8 @@ pub struct Item {
     comments: Vec<Comment>,
 }
 
-#[derive(Clone, Serialize, sqlx::FromRow)]
+#[derive(Clone, Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
 pub struct Link {
     pub label: String,
     pub url: String,
@@ -455,7 +460,8 @@ pub async fn restore(
     view(&state.db, id).await
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
 pub struct TrashedGroup {
     id: Uuid,
     parent_id: Option<Uuid>,
@@ -464,7 +470,8 @@ pub struct TrashedGroup {
     deleted_at: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Trash {
     groups: Vec<TrashedGroup>,
     items: Vec<Item>,

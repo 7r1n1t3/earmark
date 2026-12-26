@@ -4,6 +4,7 @@
 //! addresses match.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
+use ts_rs::TS;
 
 use axum::{
     Json,
@@ -158,7 +159,8 @@ impl FromRequestParts<AppState> for Provider {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Providers {
     google: bool,
 }
@@ -431,7 +433,8 @@ async fn attach(
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct LinkUrl {
     url: String,
 }

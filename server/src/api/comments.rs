@@ -3,6 +3,7 @@
 use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
+use ts_rs::TS;
 
 use crate::{
     api::items::{self, Item},
@@ -13,7 +14,8 @@ use crate::{
 
 const MAX_CHARS: usize = 5000;
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
 pub struct Comment {
     user_id: Uuid,
     name: String,

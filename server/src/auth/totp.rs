@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, types::Uuid};
 use totp_rs::{Builder, Totp};
+use ts_rs::TS;
 
 use super::{AuthSession, User, complete_login, discard_pending, pending_id, pending_user};
 use crate::{
@@ -82,7 +83,8 @@ pub async fn is_enrolled(db: &PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
 }
 
 /// What an authenticator app needs: a link for a QR code, or the secret to type.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Enrolment {
     otpauth_url: String,
     secret: String,
@@ -331,7 +333,8 @@ pub struct Code {
     code: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct RecoveryCodes {
     recovery_codes: Vec<String>,
 }

@@ -5,6 +5,7 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Uuid;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use ts_rs::TS;
 
 use crate::{
     auth::AuthUser,
@@ -25,7 +26,8 @@ pub struct NewShare {
     expires_at: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Created {
     /// The only time the token is to be had; its hash alone is kept.
     url: String,
@@ -66,9 +68,11 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(Created { url })))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
 pub struct Share {
     id: Uuid,
+    #[ts(as = "Role")]
     role: String,
     expires_at: Option<String>,
 }
@@ -114,7 +118,8 @@ pub async fn revoke(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Joined {
     group_id: Uuid,
 }
@@ -156,7 +161,8 @@ pub async fn accept(
 }
 
 /// A membership that gives access to the group asked about.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Via {
     /// That group, or an ancestor of it.
     group_id: Uuid,
@@ -164,7 +170,8 @@ pub struct Via {
     role: Role,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct Member {
     user_id: Uuid,
     name: String,

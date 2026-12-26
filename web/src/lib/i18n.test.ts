@@ -72,7 +72,8 @@ describe('the language', () => {
     vi.stubGlobal('navigator', { languages });
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value)
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key)
     });
     return { reload };
   }
@@ -80,9 +81,9 @@ describe('the language', () => {
   /** The modules as a newly loaded page has them. */
   async function page() {
     vi.resetModules();
-    const { getLocale, setLocale } = await import('./i18n');
+    const { clearLocale, getLocale, setLocale } = await import('./i18n');
     const { m } = await import('./paraglide/messages.js');
-    return { getLocale, setLocale, m };
+    return { clearLocale, getLocale, setLocale, m };
   }
 
   it('follows the browser before a setting is made', async () => {
@@ -111,6 +112,13 @@ describe('the language', () => {
     const { getLocale, m } = await page();
     expect(getLocale()).toBe('fr');
     expect(m.app_name()).toBe('Bibliothèque musicale');
+  });
+
+  it('follows the browser again once the setting is dropped', async () => {
+    browser(['de']);
+    (await page()).setLocale('fr');
+    (await page()).clearLocale();
+    expect((await page()).getLocale()).toBe('de');
   });
 
   it('follows the browser when storage is not allowed', async () => {

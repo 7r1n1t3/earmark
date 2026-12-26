@@ -1,5 +1,6 @@
 <script lang="ts">
   import '@fontsource-variable/inter';
+  import '$lib/app.css';
   import { m } from '$lib/paraglide/messages.js';
   import { getLocale } from '$lib/i18n';
 
@@ -14,14 +15,3 @@
 </svelte:head>
 
 {@render children()}
-
-<style>
-  :global(body) {
-    font-family: 'Inter Variable', sans-serif;
-  }
-
-  /* Form controls do not inherit the font by default. */
-  :global(button, input, select, textarea) {
-    font-family: inherit;
-  }
-</style>

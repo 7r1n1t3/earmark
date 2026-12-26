@@ -8,3 +8,5 @@ web/project.inlang/cache/
 config.toml
 .env
 *.musiclib
+web/test-results/
+web/playwright-report/

@@ -22,4 +22,13 @@ function setting() {
 // `setLocale` may store one.
 overwriteGetLocale(() => setting() ?? extractLocaleFromNavigator() ?? baseLocale);
 
-export { getLocale, setLocale } from './paraglide/runtime.js';
+/** Drops the setting, so that the next page load follows the browser again. */
+export function clearLocale() {
+  try {
+    localStorage.removeItem(localStorageKey);
+  } catch {
+    // Storage access can be denied.
+  }
+}
+
+export { baseLocale, getLocale, locales, setLocale, toLocale } from './paraglide/runtime.js';

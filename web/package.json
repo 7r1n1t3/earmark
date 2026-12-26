@@ -12,11 +12,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^6.0.0"
+    "@fontsource-variable/inter": "^6.0.0",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "@inlang/paraglide-js": "^3.5.1",
     "@inlang/plugin-message-format": "^4.6.4",
+    "@playwright/test": "^1.66.1",
     "@sveltejs/adapter-static": "^3",
     "@sveltejs/kit": "^2",
     "@sveltejs/vite-plugin-svelte": "^7",

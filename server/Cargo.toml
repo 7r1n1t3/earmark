@@ -3,6 +3,16 @@ name = "music-library"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "music-library"
+
+[features]
+# The stand-in server of the browser tests. Never in a release build.
+e2e = []
+
+[[bin]]
+name = "e2e-server"
+path = "src/bin/e2e-server.rs"
+required-features = ["e2e"]
 
 [dependencies]
 async-trait = "0.1"
@@ -37,6 +47,8 @@ tower-http = { version = "0.6", features = ["fs"] }
 tower-sessions = "0.14"
 # Pinned: 0.15.1 needs tower-sessions-core 0.15, which axum-login 0.18 does not use.
 tower-sessions-sqlx-store = { version = "=0.15.0", features = ["postgres"] }
+# Writes the web app's types to web/src/lib/types/ when the tests run.
+ts-rs = { version = "12", features = ["uuid-impl"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 lofty = "0.26.0"

@@ -2,6 +2,5 @@
   import { m } from '$lib/paraglide/messages.js';
 </script>
 
-<main>
-  <h1>{m.app_name()}</h1>
-</main>
+<h1>{m.library()}</h1>
+<p class="mute">{m.library_empty()}</p>
