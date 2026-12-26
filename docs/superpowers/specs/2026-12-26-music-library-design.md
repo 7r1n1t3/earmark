@@ -52,7 +52,7 @@ Only the admin (you) can invite people. The first admin account is created from 
 3. On later password sign-ins, the session counts as signed in only after the 6-digit code or a one-time recovery code.
 
 - 2FA is required for password accounts and optional for Google sign-ins. Anyone can turn it on for Google in account settings, enrolling an authenticator then if they have none, and is asked for a code there too.
-- Google is linked only through an invite or from account settings, never by matching email alone. Linking from settings needs a 2FA or recovery code.
+- Google is linked only through an invite or from account settings, never by matching email alone. Linking or unlinking from settings, and turning 2FA for Google off, need a 2FA or recovery code.
 - A Google-only user enrolling an authenticator from settings first signs in with Google again.
 - Passwords are hashed with Argon2; authenticator secrets are encrypted in the database.
 - Sign-in, code and reset attempts are rate limited. Each account gets at most 10 wrong 2FA codes in 15 minutes, across sign-ins. Changing a password ends other sessions.

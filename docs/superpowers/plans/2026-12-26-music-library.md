@@ -218,6 +218,15 @@ plus: a recovery code works once; 5 wrong codes discard the pending login; signi
 - [ ] Write tests: linking without a code, with a wrong code or a replayed code is refused; the 11th wrong code gives `429`; an account without an authenticator cannot link (`totp_not_enrolled`); enrolling from a session without re-sign-in gives `reauth_required`; re-sign-in with another Google account is refused; the permission expires after 5 minutes and is bound to the user who started it.
 - [ ] FAIL, implement, PASS. Commit.
 
+### Task 15c: A code to unlink Google or turn its 2FA off
+
+**Files:** Modify `src/api/me.rs`, `src/auth/google.rs`, `tests/google.rs`, the web settings page, message files and `web/e2e/auth.spec.ts`.
+
+**Interfaces:** `DELETE /api/me/google {code}`; `PATCH /api/me {totp_on_google: false, code}`. `code` is a 6-digit or recovery code, checked like the one for linking (same limiter, same atomic consumption).
+
+- [ ] Write tests: both actions without a code, with a wrong code or a replayed one change nothing; the 11th wrong code gives `429`; unlinking still needs a password set; an account without an authenticator gets `totp_not_enrolled`; turning the switch on and other `PATCH /api/me` changes need no code.
+- [ ] FAIL, implement, PASS. Commit.
+
 ### Task 16: Library and player
 
 **Files:** Create routes `+page`, `group/[id]`, `trash`; `web/src/lib/player/{store.ts,Waveform.svelte,PlayerBar.svelte}`; `web/e2e/library.spec.ts`. Carry layout and colours over from `docs/reference/prototype.html`.
