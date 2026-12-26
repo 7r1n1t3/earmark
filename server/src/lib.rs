@@ -1,5 +1,6 @@
 pub mod config;
 pub mod error;
+pub mod i18n;
 pub mod state;
 
 use std::path::Path;
@@ -12,6 +13,9 @@ use axum::{
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{error::AppError, state::AppState};
+
+// `t!` looks these up from the crate root.
+rust_i18n::i18n!("locales", fallback = "en");
 
 /// The API under `/api`, and the built web app from `web_dir` everywhere else.
 pub fn app(state: AppState, web_dir: &Path) -> Router {

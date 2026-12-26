@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 axum = "0.8"
 figment = { version = "0.10", features = ["toml"] }
+rust-i18n = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
@@ -19,6 +20,8 @@ tower-http = { version = "0.6", features = ["fs"] }
 tower-sessions-sqlx-store = { version = "=0.15.0", features = ["postgres"] }
 
 [dev-dependencies]
+# Lets the parity test read the locale files the way `i18n!` does.
+rust-i18n = { version = "4", features = ["load-path"] }
 tower = { version = "0.5", features = ["util"] }
 figment = { version = "0.10", features = ["test"] }
 reqwest = { version = "0.12", default-features = false, features = ["cookies", "json"] }

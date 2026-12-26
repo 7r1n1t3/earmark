@@ -2,6 +2,9 @@ target/
 node_modules/
 web/build/
 web/.svelte-kit/
+# Generated from web/messages/.
+web/src/lib/paraglide/
+web/project.inlang/cache/
 config.toml
 .env
 *.musiclib
