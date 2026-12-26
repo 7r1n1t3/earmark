@@ -1,13 +1,14 @@
-//! Emptying the trash. Rows are deleted in the same transaction that queues the
-//! deletion of their files, so no row ever points at a missing file.
+//! Emptying the trash, and dropping abandoned uploads. Rows are deleted in the
+//! same transaction that queues the deletion of their files, so no row ever
+//! points at a missing file.
 
-use std::sync::Arc;
+use std::{io, path::Path, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{PgPool, types::Uuid};
 
-use crate::{jobs::Handler, storage::Storage};
+use crate::{api, jobs::Handler, storage::Storage};
 
 /// The job that removes one stored file: `{"path": ...}`.
 pub const JOB: &str = "delete_file";
@@ -32,6 +33,44 @@ pub async fn expired(db: &PgPool) -> Result<(), sqlx::Error> {
 /// Removes everything in the trash of the groups this user owns.
 pub async fn empty_trash(db: &PgPool, owner: Uuid) -> Result<(), sqlx::Error> {
     purge(db, Some(owner)).await
+}
+
+/// Removes expired uploads, and every partial file that no upload claims: the
+/// row also goes when its group or user is deleted.
+pub async fn uploads(db: &PgPool, cache_dir: &Path) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM uploads WHERE expires_at <= now()")
+        .execute(db)
+        .await?;
+    let mut entries = match tokio::fs::read_dir(cache_dir.join(api::uploads::DIR)).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    // Listed before the rows are read: a file's row is committed before it.
+    let mut files = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        let id = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok());
+        if let Some(id) = id {
+            files.push((id, entry.path()));
+        }
+    }
+    let ids: Vec<Uuid> = files.iter().map(|(id, _)| *id).collect();
+    let claimed: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM uploads WHERE id = ANY($1)")
+        .bind(ids)
+        .fetch_all(db)
+        .await?;
+    for (id, path) in files {
+        if !claimed.contains(&id) {
+            match tokio::fs::remove_file(path).await {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn purge(db: &PgPool, owner: Option<Uuid>) -> Result<(), sqlx::Error> {

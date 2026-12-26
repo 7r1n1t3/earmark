@@ -14,7 +14,7 @@ use std::{
 
 use async_trait::async_trait;
 use music_library::{
-    api::catalogue::Catalogue,
+    api::{catalogue::Catalogue, uploads::Uploads},
     app,
     auth::password,
     config::Auth,
@@ -82,6 +82,8 @@ pub struct TestApp {
     /// Stands in for the Storage Box: a folder of the test's own.
     pub storage: Arc<Storage>,
     storage_dir: TempDir,
+    /// Where partial uploads are kept.
+    cache_dir: TempDir,
     outbox: Arc<Outbox>,
 }
 
@@ -101,12 +103,15 @@ impl TestApp {
         let storage_dir = TempDir::new();
         let storage = Storage::fs(&storage_dir.0).expect("temporary storage");
         let catalogue = no_catalogue();
+        let cache_dir = TempDir::new();
+        let uploads = Uploads::new(&cache_dir.0, 500);
         let mut state = AppState::new(
             pool.clone(),
             base_url.clone(),
             &auth_config(),
             storage,
             catalogue,
+            uploads,
         );
         change(&mut state);
         let outbox = Arc::new(Outbox::default());
@@ -121,6 +126,7 @@ impl TestApp {
             jobs,
             storage,
             storage_dir,
+            cache_dir,
             outbox,
         }
     }
@@ -128,6 +134,10 @@ impl TestApp {
     /// Where [`storage`](Self::storage) keeps its files.
     pub fn storage_dir(&self) -> &Path {
         &self.storage_dir.0
+    }
+
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache_dir.0
     }
 
     /// Runs the jobs that are due, then returns every mail sent so far.
@@ -233,7 +243,7 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> TempDir {
-        let name = format!("storage-{}", Uuid::new_v4());
+        let name = format!("dir-{}", Uuid::new_v4());
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         std::fs::create_dir_all(&path).unwrap();
         TempDir(path)

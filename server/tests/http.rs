@@ -7,7 +7,11 @@ use axum::{
     response::IntoResponse,
 };
 use music_library::{
-    api::catalogue::Catalogue, config::Auth, error::AppError, state::AppState, storage::Storage,
+    api::{catalogue::Catalogue, uploads::Uploads},
+    config::Auth,
+    error::AppError,
+    state::AppState,
+    storage::Storage,
 };
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -36,6 +40,7 @@ fn app(web_dir: &Path) -> Router {
             },
             Storage::fs(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap(),
             Catalogue::new("tests@example.com", "http://127.0.0.1:9"),
+            Uploads::new(Path::new(env!("CARGO_TARGET_TMPDIR")), 500),
         ),
         web_dir,
     )

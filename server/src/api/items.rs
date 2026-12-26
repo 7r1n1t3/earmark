@@ -1,5 +1,5 @@
-//! The things in a group, and the trash. Uploads make file items; here only
-//! entries are made.
+//! The things in a group, and the trash. File items are made by
+//! [`crate::api::uploads`]; here only entries are.
 
 use std::collections::HashMap;
 

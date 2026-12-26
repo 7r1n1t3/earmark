@@ -9,7 +9,10 @@ use std::{
 };
 
 use music_library::{
-    api::catalogue::{self, Catalogue},
+    api::{
+        catalogue::{self, Catalogue},
+        uploads::Uploads,
+    },
     app,
     auth::{password, totp},
     config::{self, Config},
@@ -78,7 +81,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     let mailer = SmtpMailer::new(&config.email)?;
     let storage = Storage::sftp(&config.storage)?;
-    tokio::spawn(clean_up(db.clone()));
+    let uploads = Uploads::new(&config.storage.cache_dir, config.storage.max_upload_mb);
+    tokio::spawn(clean_up(db.clone(), config.storage.cache_dir));
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
@@ -90,6 +94,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &config.auth,
         storage,
         musicbrainz,
+        uploads,
     );
     let jobs = music_library::jobs(&state, Arc::new(mailer));
     tokio::spawn(async move { jobs.work().await });
@@ -175,8 +180,9 @@ fn read_password() -> Result<String, Box<dyn Error>> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-/// Expired sessions, trash and catalogue answers, hourly, starting now.
-async fn clean_up(db: PgPool) {
+/// Expired sessions, trash, partial uploads and catalogue answers, hourly,
+/// starting now.
+async fn clean_up(db: PgPool, cache_dir: PathBuf) {
     let mut hourly = tokio::time::interval(Duration::from_secs(3600));
     loop {
         hourly.tick().await;
@@ -185,6 +191,9 @@ async fn clean_up(db: PgPool) {
         }
         if let Err(e) = purge::expired(&db).await {
             eprintln!("cannot purge the trash: {}", describe(&e));
+        }
+        if let Err(e) = purge::uploads(&db, &cache_dir).await {
+            eprintln!("cannot purge partial uploads: {}", describe(&e));
         }
         if let Err(e) = catalogue::purge_cache(&db).await {
             eprintln!("cannot purge the catalogue cache: {}", describe(&e));

@@ -37,13 +37,14 @@ tower-sessions = "0.14"
 tower-sessions-sqlx-store = { version = "=0.15.0", features = ["postgres"] }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
+lofty = "0.26.0"
 
 [dev-dependencies]
 # Lets the parity test read the locale files the way `i18n!` does.
 rust-i18n = { version = "4", features = ["load-path"] }
 tower = { version = "0.5", features = ["util"] }
 figment = { version = "0.10", features = ["test"] }
-reqwest = { version = "0.12", default-features = false, features = ["cookies", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["cookies", "json", "stream"] }
 sqlx = { version = "0.8", default-features = false, features = ["uuid"] }
 
 # Argon2 is unbearably slow unoptimised, which the sign-in tests would feel.

@@ -75,6 +75,11 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
             "/groups/{id}/items",
             get(api::items::list).post(api::items::create),
         )
+        .route("/groups/{id}/uploads", post(api::uploads::create))
+        .route(
+            "/uploads/{id}",
+            get(api::uploads::get).patch(api::uploads::patch),
+        )
         .route(
             "/items/{id}",
             patch(api::items::patch).delete(api::items::delete),
