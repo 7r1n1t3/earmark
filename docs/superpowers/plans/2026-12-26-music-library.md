@@ -209,6 +209,15 @@ plus: a recovery code works once; 5 wrong codes discard the pending login; signi
 - [ ] Write Playwright tests: invite → password → enrol → library; sign out and back in with a code; a share link opened signed out returns to the group after sign-in; switching to German changes visible labels and `<html lang>`.
 - [ ] `npx playwright test auth`; FAIL, implement (Inter from `@fontsource-variable/inter`; QR drawn client-side), PASS. Commit.
 
+### Task 15b: Fresh proof before linking Google or enrolling
+
+**Files:** Modify `src/auth/google.rs`, `src/auth/totp.rs`, `tests/google.rs`, the web settings page, all message files and `web/e2e/auth.spec.ts`.
+
+**Interfaces:** `POST /api/me/google/link {code}` (6-digit or recovery; counts against the per-account code limit). `GET /api/auth/google/start?reauth=1` for a signed-in Google user: the callback accepts only the account's own Google subject and lets that session enrol for 5 minutes. `totp/enroll` and `totp/confirm` for a signed-in user give `403 reauth_required` without it.
+
+- [ ] Write tests: linking without a code, with a wrong code or a replayed code is refused; the 11th wrong code gives `429`; an account without an authenticator cannot link (`totp_not_enrolled`); enrolling from a session without re-sign-in gives `reauth_required`; re-sign-in with another Google account is refused; the permission expires after 5 minutes and is bound to the user who started it.
+- [ ] FAIL, implement, PASS. Commit.
+
 ### Task 16: Library and player
 
 **Files:** Create routes `+page`, `group/[id]`, `trash`; `web/src/lib/player/{store.ts,Waveform.svelte,PlayerBar.svelte}`; `web/e2e/library.spec.ts`. Carry layout and colours over from `docs/reference/prototype.html`.
