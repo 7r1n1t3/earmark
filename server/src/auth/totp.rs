@@ -9,7 +9,9 @@ use sqlx::{PgPool, types::Uuid};
 use totp_rs::{Builder, Totp};
 use ts_rs::TS;
 
-use super::{AuthSession, User, complete_login, discard_pending, pending_id, pending_user};
+use super::{
+    AuthSession, User, complete_login, discard_pending, pending_id, pending_user, reauthenticated,
+};
 use crate::{
     error::{ApiJson, AppError},
     random,
@@ -36,6 +38,7 @@ const TOO_MANY: AppError = AppError(StatusCode::TOO_MANY_REQUESTS, "too_many_att
 const NOT_SIGNED_IN: AppError = AppError(StatusCode::UNAUTHORIZED, "not_signed_in");
 const NOT_ENROLLED: AppError = AppError(StatusCode::BAD_REQUEST, "totp_not_enrolled");
 const ALREADY_ENROLLED: AppError = AppError(StatusCode::CONFLICT, "totp_already_enrolled");
+const REAUTH_REQUIRED: AppError = AppError(StatusCode::FORBIDDEN, "reauth_required");
 
 fn totp(secret: &[u8]) -> Totp {
     // Only the length is checked here; 6 digits and SHA-1 are the defaults.
@@ -330,7 +333,7 @@ impl PendingAttempt {
 
 #[derive(Deserialize)]
 pub struct Code {
-    code: String,
+    pub(super) code: String,
 }
 
 #[derive(Serialize, TS)]
@@ -339,13 +342,25 @@ pub struct RecoveryCodes {
     recovery_codes: Vec<String>,
 }
 
+/// A session alone, which may have been stolen, must not add a second factor:
+/// its user has to have just signed in with Google again.
+async fn require_reauth(auth: &AuthSession, user: &User) -> Result<(), AppError> {
+    if !reauthenticated(&auth.session, user).await? {
+        return Err(REAUTH_REQUIRED);
+    }
+    Ok(())
+}
+
 /// Also for a signed-in user, who may have signed in with Google and have none.
 pub async fn enroll(
     State(state): State<AppState>,
     auth: AuthSession,
 ) -> Result<Json<Enrolment>, AppError> {
     let user = match &auth.user {
-        Some(user) => user.clone(),
+        Some(user) => {
+            require_reauth(&auth, user).await?;
+            user.clone()
+        }
         None => pending_user(&auth.session, &state.db)
             .await?
             .ok_or(NOT_SIGNED_IN)?,
@@ -359,6 +374,7 @@ pub async fn confirm(
     ApiJson(body): ApiJson<Code>,
 ) -> Result<Json<RecoveryCodes>, AppError> {
     if let Some(user) = &auth.user {
+        require_reauth(&auth, user).await?;
         let recovery_codes = confirm_enrolment(&state, user, &body.code).await?;
         return Ok(Json(RecoveryCodes { recovery_codes }));
     }

@@ -199,15 +199,36 @@ async fn google_user(app: &TestApp, fake: &Fake, email: &str, sub: &str) -> Clie
     client
 }
 
-async fn link_url(app: &TestApp, client: &Client) -> Url {
-    let response = app.post(client, "/api/me/google/link", json!({})).await;
+/// A password account with an authenticator, signed in, and its secret and
+/// recovery codes.
+async fn enrolled_member(app: &TestApp, email: &str) -> (Client, String, Vec<String>) {
+    app.user(email).await;
+    let client = app.client();
+    app.login(&client, email).await;
+    let (secret, recovery) = app.enrol(&client).await;
+    (client, secret, recovery)
+}
+
+async fn start_link(app: &TestApp, client: &Client, code: &str) -> Response {
+    app.post(client, "/api/me/google/link", json!({ "code": code }))
+        .await
+}
+
+async fn link_url(app: &TestApp, client: &Client, second_factor: &str) -> Url {
+    let response = start_link(app, client, second_factor).await;
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
     Url::parse(body["url"].as_str().unwrap()).unwrap()
 }
 
-async fn link(app: &TestApp, fake: &Fake, client: &Client, profile: Value) -> String {
-    let url = link_url(app, client).await;
+async fn link(
+    app: &TestApp,
+    fake: &Fake,
+    client: &Client,
+    second_factor: &str,
+    profile: Value,
+) -> String {
+    let url = link_url(app, client, second_factor).await;
     let code = fake.consent(&url, profile);
     callback(app, client, &code, &state_of(&url)).await
 }
@@ -227,6 +248,30 @@ async fn me(app: &TestApp, client: &Client) -> Value {
     let response = get_path(app, client, "/api/me").await;
     assert_eq!(response.status(), 200);
     response.json().await.unwrap()
+}
+
+/// Where the app sends a signed-in browser that signs in with Google again.
+async fn start_reauth(app: &TestApp, client: &Client) -> Url {
+    let response = get_path(app, client, "/api/auth/google/start?reauth=1").await;
+    let url = Url::parse(&location(&response)).unwrap();
+    let prompt = url.query_pairs().find(|(key, _)| key == "prompt");
+    assert_eq!(prompt.unwrap().1, "select_account");
+    url
+}
+
+async fn reauth(app: &TestApp, fake: &Fake, client: &Client, profile: Value) -> String {
+    let url = start_reauth(app, client).await;
+    let code = fake.consent(&url, profile);
+    callback(app, client, &code, &state_of(&url)).await
+}
+
+async fn enroll(app: &TestApp, client: &Client) -> Response {
+    app.post(client, "/api/auth/totp/enroll", json!({})).await
+}
+
+async fn confirm(app: &TestApp, client: &Client, code: &str) -> Response {
+    app.post(client, "/api/auth/totp/confirm", json!({ "code": code }))
+        .await
 }
 
 async fn signed_in(app: &TestApp, client: &Client) -> bool {
@@ -417,7 +462,9 @@ async fn a_google_user_is_asked_for_a_code_only_after_turning_it_on(db: PgPool) 
     expect(response, 400, "totp_not_enrolled").await;
     assert_eq!(me(&app, &client).await["totp_on_google"], false);
 
-    // A signed-in user enrols one.
+    // A signed-in user enrols one, after signing in with Google again.
+    let to = reauth(&app, &fake, &client, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/settings");
     let (secret, recovery) = app.enrol(&client).await;
     assert_eq!(recovery.len(), 10);
     assert!(signed_in(&app, &client).await);
@@ -464,21 +511,21 @@ async fn enrolment_needs_someone(db: PgPool) {
 #[sqlx::test]
 async fn an_account_links_google_from_its_settings(db: PgPool) {
     let (app, fake) = spawn(db).await;
-    let client = app.member("ann@x.com").await;
+    let (client, _, codes) = enrolled_member(&app, "ann@x.com").await;
     let body = me(&app, &client).await;
     assert_eq!(body["google_linked"], false);
     assert_eq!(body["has_password"], true);
 
     // The address need not be the account's.
     let other = profile("7", "ann@gmail.example");
-    let to = link(&app, &fake, &client, other.clone()).await;
+    let to = link(&app, &fake, &client, &codes[0], other.clone()).await;
     assert_eq!(to, "/settings");
     assert_eq!(me(&app, &client).await["google_linked"], true);
     // Again is no error.
-    let to = link(&app, &fake, &client, other.clone()).await;
+    let to = link(&app, &fake, &client, &codes[1], other.clone()).await;
     assert_eq!(to, "/settings");
     // One Google account at a time.
-    let to = link(&app, &fake, &client, profile("8", "a@x.com")).await;
+    let to = link(&app, &fake, &client, &codes[2], profile("8", "a@x.com")).await;
     assert_eq!(to, "/settings?error=google_already_linked");
     assert_eq!(count(&app, "oauth_identities").await, 1);
 
@@ -497,8 +544,8 @@ async fn an_account_links_google_from_its_settings(db: PgPool) {
 async fn a_google_account_belongs_to_one_user(db: PgPool) {
     let (app, fake) = spawn(db).await;
     google_user(&app, &fake, "ann@x.com", "1").await;
-    let bob = app.member("bob@x.com").await;
-    let to = link(&app, &fake, &bob, profile("1", "ann@x.com")).await;
+    let (bob, _, codes) = enrolled_member(&app, "bob@x.com").await;
+    let to = link(&app, &fake, &bob, &codes[0], profile("1", "ann@x.com")).await;
     assert_eq!(to, "/settings?error=google_in_use");
     assert_eq!(me(&app, &bob).await["google_linked"], false);
 
@@ -523,18 +570,18 @@ async fn a_google_account_belongs_to_one_user(db: PgPool) {
 #[sqlx::test]
 async fn linking_is_bound_to_the_session_that_started_it(db: PgPool) {
     let (app, fake) = spawn(db).await;
-    let client = app.member("ann@x.com").await;
+    let (client, _, codes) = enrolled_member(&app, "ann@x.com").await;
 
     // Signed out in between.
-    let url = link_url(&app, &client).await;
+    let url = link_url(&app, &client, &codes[0]).await;
     let code = fake.consent(&url, profile("7", "a@x.com"));
     app.post(&client, "/api/auth/logout", json!({})).await;
     let to = callback(&app, &client, &code, &state_of(&url)).await;
     assert_eq!(to, "/login?error=oauth_state");
 
     // The account's sessions were ended in between.
-    let client = app.member("bob@x.com").await;
-    let url = link_url(&app, &client).await;
+    let (client, _, codes) = enrolled_member(&app, "bob@x.com").await;
+    let url = link_url(&app, &client, &codes[0]).await;
     let code = fake.consent(&url, profile("8", "b@x.com"));
     sqlx::query("UPDATE users SET session_key = uuid_send(gen_random_uuid())")
         .execute(&app.db)
@@ -557,6 +604,109 @@ async fn linking_is_bound_to_the_session_that_started_it(db: PgPool) {
         .await
         .unwrap();
     expect(response, 403, "bad_origin").await;
+}
+
+#[sqlx::test]
+async fn linking_needs_a_code_that_has_not_been_used(db: PgPool) {
+    let (app, _) = spawn(db).await;
+    let (client, secret, codes) = enrolled_member(&app, "ann@x.com").await;
+
+    let response = app.post(&client, "/api/me/google/link", json!({})).await;
+    expect(response, 422, "bad_request").await;
+    for wrong in ["", "000000x", "aaaa-aaaa-aaaa-aaaa"] {
+        expect(start_link(&app, &client, wrong).await, 401, "bad_code").await;
+    }
+    // Nothing is waiting for Google after a refusal.
+    let waiting: bool = sqlx::query_scalar(
+        "SELECT bool_or(position('google_flow'::bytea in data) > 0)
+         FROM tower_sessions.session",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(!waiting);
+
+    let code = totp_code(&secret, now() + 30);
+    link_url(&app, &client, &code).await;
+    expect(start_link(&app, &client, &code).await, 401, "bad_code").await;
+    link_url(&app, &client, &codes[0]).await;
+    let response = start_link(&app, &client, &codes[0]).await;
+    expect(response, 401, "bad_code").await;
+}
+
+#[sqlx::test]
+async fn wrong_codes_for_linking_count_against_the_account(db: PgPool) {
+    let (app, _) = spawn(db).await;
+    let (client, _, codes) = enrolled_member(&app, "ann@x.com").await;
+    for _ in 0..10 {
+        let response = start_link(&app, &client, "aaaa-aaaa-aaaa-aaaa").await;
+        expect(response, 401, "bad_code").await;
+    }
+    let response = start_link(&app, &client, "aaaa-aaaa-aaaa-aaaa").await;
+    expect(response, 429, "too_many_attempts").await;
+    let response = start_link(&app, &client, &codes[0]).await;
+    expect(response, 429, "too_many_attempts").await;
+}
+
+#[sqlx::test]
+async fn an_account_without_an_authenticator_cannot_link(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+    let response = start_link(&app, &client, "000000").await;
+    expect(response, 400, "totp_not_enrolled").await;
+}
+
+#[sqlx::test]
+async fn enrolling_from_a_session_needs_google_again(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+    expect(enroll(&app, &client).await, 403, "reauth_required").await;
+    let response = confirm(&app, &client, "000000").await;
+    expect(response, 403, "reauth_required").await;
+
+    // Signing in once more is not signing in again for this.
+    let to = sign_in(&app, &fake, &client, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/");
+    expect(enroll(&app, &client).await, 403, "reauth_required").await;
+    assert_eq!(count(&app, "totp").await, 0);
+
+    let to = reauth(&app, &fake, &client, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/settings");
+    app.enrol(&client).await;
+}
+
+#[sqlx::test]
+async fn signing_in_again_takes_the_accounts_own_google(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    google_user(&app, &fake, "bob@x.com", "2").await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+
+    // Another user's account, and one nobody here has.
+    for other in [profile("2", "bob@x.com"), profile("9", "ann@x.com")] {
+        let to = reauth(&app, &fake, &client, other).await;
+        assert_eq!(to, "/settings?error=google_other_account");
+        expect(enroll(&app, &client).await, 403, "reauth_required").await;
+    }
+    // Still signed in as before.
+    assert_eq!(me(&app, &client).await["google_linked"], true);
+    assert_eq!(count(&app, "oauth_identities").await, 2);
+
+    // Only a signed-in user can do it.
+    let response = get_path(&app, &app.client(), "/api/auth/google/start?reauth=1").await;
+    expect(response, 401, "not_signed_in").await;
+}
+
+#[sqlx::test]
+async fn the_permission_to_enrol_is_the_users_who_signed_in_again(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    google_user(&app, &fake, "bob@x.com", "2").await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+    let to = reauth(&app, &fake, &client, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/settings");
+
+    let to = sign_in(&app, &fake, &client, None, profile("2", "bob@x.com")).await;
+    assert_eq!(to, "/");
+    expect(enroll(&app, &client).await, 403, "reauth_required").await;
 }
 
 #[sqlx::test]

@@ -14,6 +14,10 @@
 
   type Section = 'profile' | 'password' | 'google';
 
+  // Set on the way to sign in with Google again, so that enrolment goes on
+  // where it was left.
+  const ENROLLING = 'enrolling';
+
   const me = $derived(session.me!);
 
   let name = $state(session.me!.name);
@@ -21,6 +25,7 @@
   let format = $state(session.me!.stream_format);
   let currentPassword = $state('');
   let newPassword = $state('');
+  let linkCode = $state('');
   let google = $state(false);
   let enrolling = $state(false);
   let busy = $state(false);
@@ -34,12 +39,32 @@
   let notice = $state<{ at: Section; text: string } | null>(null);
 
   onMount(async () => {
+    // Not after a failure: the box is there to try again.
+    enrolling = takeEnrolling() && !linkError;
     try {
       google = (await api<Providers>('GET', '/auth/providers')).google;
     } catch (thrown) {
       error = { at: 'google', code: errorCode(thrown) };
     }
   });
+
+  function keepEnrolling() {
+    try {
+      sessionStorage.setItem(ENROLLING, '1');
+    } catch {
+      // Storage access can be denied: the box then has to be ticked again.
+    }
+  }
+
+  function takeEnrolling(): boolean {
+    try {
+      const kept = sessionStorage.getItem(ENROLLING) !== null;
+      sessionStorage.removeItem(ENROLLING);
+      return kept;
+    } catch {
+      return false;
+    }
+  }
 
   async function run(at: Section, action: () => Promise<unknown>) {
     busy = true;
@@ -80,9 +105,11 @@
     });
   }
 
-  function link() {
+  function link(event: SubmitEvent) {
+    event.preventDefault();
     run('google', async () => {
-      location.assign((await api<LinkUrl>('POST', '/me/google/link')).url);
+      const { url } = await api<LinkUrl>('POST', '/me/google/link', { code: linkCode });
+      location.assign(url);
     });
   }
 
@@ -190,7 +217,14 @@
         <p class="mute">{m.google_linked()}</p>
         <button type="button" onclick={unlink} disabled={busy}>{m.google_unlink()}</button>
       {:else}
-        <button type="button" onclick={link} disabled={busy}>{m.google_link()}</button>
+        <form onsubmit={link}>
+          <p class="mute">{m.totp_hint()}</p>
+          <label>
+            {m.code()}
+            <input bind:value={linkCode} autocomplete="one-time-code" required />
+          </label>
+          <button disabled={busy}>{m.google_link()}</button>
+        </form>
       {/if}
       <label class="check">
         <input
@@ -203,7 +237,7 @@
       </label>
       {#if enrolling}
         <h2>{m.enrol_title()}</h2>
-        <Enrol ondone={enrolled} />
+        <Enrol ondone={enrolled} onreauth={keepEnrolling} />
       {/if}
       {@render outcome('google')}
     </div>

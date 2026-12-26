@@ -24,8 +24,15 @@ use tower_sessions::{Expiry, Session, cookie::time::OffsetDateTime};
 use super::{
     AuthSession, AuthUser, begin_pending, complete_login, find_user,
     invite::{self, INVITE_INVALID},
+    record_reauth,
+    totp::{self, check_second_factor},
 };
-use crate::{api::me::is_valid_name, config, error::AppError, state::AppState};
+use crate::{
+    api::me::is_valid_name,
+    config,
+    error::{ApiJson, AppError},
+    state::AppState,
+};
 
 /// Where the session keeps a sign-in that is away at Google. Also what the
 /// invitation's token is sealed with while it waits there.
@@ -44,6 +51,7 @@ const UNVERIFIED: AppError = AppError(StatusCode::FORBIDDEN, "email_not_verified
 const MISMATCH: AppError = AppError(StatusCode::FORBIDDEN, "email_mismatch");
 const IN_USE: AppError = AppError(StatusCode::CONFLICT, "google_in_use");
 const ALREADY_LINKED: AppError = AppError(StatusCode::CONFLICT, "google_already_linked");
+const OTHER_ACCOUNT: AppError = AppError(StatusCode::FORBIDDEN, "google_other_account");
 const NOT_SIGNED_IN: AppError = AppError(StatusCode::UNAUTHORIZED, "not_signed_in");
 const NO_PASSWORD: AppError = AppError(StatusCode::BAD_REQUEST, "no_password");
 
@@ -187,18 +195,24 @@ enum Purpose {
     SignIn { invite: Option<Vec<u8>> },
     /// Only the session that asked may finish it.
     Link { user_id: Uuid, session_key: Vec<u8> },
+    /// A signed-in user showing their Google account once more. Bound as above.
+    Reauth { user_id: Uuid, session_key: Vec<u8> },
 }
 
 /// Records a new flow in the session, in place of any other, and returns where
 /// to send the browser.
 async fn begin(google: &Google, session: &Session, purpose: Purpose) -> Result<String, AppError> {
     let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-    let (url, state) = google
+    let mut request = google
         .client
         .authorize_url(CsrfToken::new_random)
         .add_scopes(["openid", "email", "profile"].map(|scope| Scope::new(scope.to_owned())))
-        .set_pkce_challenge(challenge)
-        .url();
+        .set_pkce_challenge(challenge);
+    if matches!(purpose, Purpose::Reauth { .. }) {
+        // Has the person choose, rather than pass straight through.
+        request = request.add_extra_param("prompt", "select_account");
+    }
+    let (url, state) = request.url();
     let flow = Flow {
         state: state.into_secret(),
         verifier: verifier.into_secret(),
@@ -212,6 +226,8 @@ async fn begin(google: &Google, session: &Session, purpose: Purpose) -> Result<S
 #[derive(Deserialize)]
 pub struct Start {
     invite: Option<String>,
+    /// `1` for a signed-in user to sign in again, before enrolling.
+    reauth: Option<String>,
 }
 
 pub async fn start(
@@ -220,6 +236,15 @@ pub async fn start(
     auth: AuthSession,
     Query(query): Query<Start>,
 ) -> Result<Redirect, AppError> {
+    if query.reauth.as_deref() == Some("1") {
+        let user = auth.user.ok_or(NOT_SIGNED_IN)?;
+        let purpose = Purpose::Reauth {
+            user_id: user.id,
+            session_key: user.session_key,
+        };
+        let url = begin(&google, &auth.session, purpose).await?;
+        return Ok(Redirect::to(&url));
+    }
     if auth.user.is_none() {
         // A session that only waits for Google need not be kept for long.
         let expires = OffsetDateTime::now_utc() + Duration::from_secs(FLOW_SECONDS as u64);
@@ -242,10 +267,10 @@ pub async fn callback(
 ) -> Redirect {
     // Removed whatever comes of it: a state is good once.
     let flow = auth.session.remove::<Flow>(FLOW_KEY).await;
-    let linking = matches!(
+    let from_settings = matches!(
         &flow,
         Ok(Some(Flow {
-            purpose: Purpose::Link { .. },
+            purpose: Purpose::Link { .. } | Purpose::Reauth { .. },
             ..
         }))
     );
@@ -256,7 +281,7 @@ pub async fn callback(
     match result {
         Ok(page) => Redirect::to(page),
         Err(error) => {
-            let page = if linking { "/settings" } else { "/login" };
+            let page = if from_settings { "/settings" } else { "/login" };
             Redirect::to(&format!("{page}?error={}", error.1))
         }
     }
@@ -293,6 +318,22 @@ async fn finish(
                 .ok_or(NOT_SIGNED_IN)?;
             let profile = google.profile(code, flow.verifier).await?;
             attach(&state.db, user_id, &session_key, &profile.sub).await?;
+            Ok("/settings")
+        }
+        Purpose::Reauth {
+            user_id,
+            session_key,
+        } => {
+            let user = auth
+                .user
+                .as_ref()
+                .filter(|user| user.id == user_id && user.session_key == session_key)
+                .ok_or(NOT_SIGNED_IN)?;
+            let profile = google.profile(code, flow.verifier).await?;
+            if owner(&state.db, &profile.sub).await? != Some(user.id) {
+                return Err(OTHER_ACCOUNT);
+            }
+            record_reauth(&auth.session, user).await?;
             Ok("/settings")
         }
         Purpose::SignIn { invite } => {
@@ -439,11 +480,16 @@ pub struct LinkUrl {
     url: String,
 }
 
+/// Asks for a 2FA or recovery code first: a stolen session must not be able to
+/// add a way to sign in.
 pub async fn link(
+    State(state): State<AppState>,
     Provider(google): Provider,
     auth: AuthSession,
     AuthUser(user): AuthUser,
+    ApiJson(body): ApiJson<totp::Code>,
 ) -> Result<Json<LinkUrl>, AppError> {
+    check_second_factor(&state, &user, &body.code).await?;
     let purpose = Purpose::Link {
         user_id: user.id,
         session_key: user.session_key,

@@ -37,6 +37,12 @@ const PENDING_LIFETIME: Duration = Duration::minutes(5);
 /// Where the session keeps a pending login.
 const PENDING_KEY: &str = "pending_login";
 
+/// How long signing in with Google again lets a session enrol an authenticator.
+const REAUTH_LIFETIME: Duration = Duration::minutes(5);
+
+/// Where the session keeps the proof of it.
+const REAUTH_KEY: &str = "reauth";
+
 /// No address is longer.
 const MAX_EMAIL_BYTES: usize = 254;
 
@@ -241,6 +247,50 @@ pub async fn discard_pending(session: &Session) -> Result<(), tower_sessions::se
     Ok(())
 }
 
+/// That a signed-in user has just shown once more who they are.
+#[derive(Serialize, Deserialize)]
+struct Reauth {
+    user_id: Uuid,
+    session_key: Vec<u8>,
+    /// Seconds since the Unix epoch.
+    expires_at: i64,
+}
+
+/// Records that `user`, signed in to `session`, has signed in with Google again.
+pub async fn record_reauth(
+    session: &Session,
+    user: &User,
+) -> Result<(), tower_sessions::session::Error> {
+    record_reauth_at(session, user, OffsetDateTime::now_utc()).await
+}
+
+async fn record_reauth_at(
+    session: &Session,
+    user: &User,
+    now: OffsetDateTime,
+) -> Result<(), tower_sessions::session::Error> {
+    let reauth = Reauth {
+        user_id: user.id,
+        session_key: user.session_key.clone(),
+        expires_at: (now + REAUTH_LIFETIME).unix_timestamp(),
+    };
+    session.insert(REAUTH_KEY, reauth).await
+}
+
+/// Whether `session` still holds that proof for `user`.
+pub async fn reauthenticated(
+    session: &Session,
+    user: &User,
+) -> Result<bool, tower_sessions::session::Error> {
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let reauth = session.get::<Reauth>(REAUTH_KEY).await?;
+    Ok(reauth.is_some_and(|reauth| {
+        reauth.user_id == user.id
+            && reauth.session_key == user.session_key
+            && reauth.expires_at > now
+    }))
+}
+
 /// Signs `user` in. Call only once every factor they need has been checked.
 pub async fn complete_login(auth: &mut AuthSession, user: &User) -> Result<(), AppError> {
     discard_pending(&auth.session).await?;
@@ -335,5 +385,37 @@ mod tests {
             let found = pending_user(&session, &db).await.unwrap();
             assert_eq!(found.is_some(), lives, "{age} s old");
         }
+    }
+
+    #[sqlx::test]
+    async fn signing_in_again_lasts_five_minutes_for_one_user(db: PgPool) {
+        let mut users = Vec::new();
+        for email in ["ann@x.com", "bob@x.com"] {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO users (email, name) VALUES ($1::citext, 'A') RETURNING id",
+            )
+            .bind(email)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            users.push(find_user(&db, id).await.unwrap().unwrap());
+        }
+        let (ann, bob) = (&users[0], &users[1]);
+        let session = Session::new(None, Arc::new(MemoryStore::default()), None);
+        assert!(!reauthenticated(&session, ann).await.unwrap());
+
+        for (age, lives) in [(299, true), (300, false)] {
+            let at = OffsetDateTime::now_utc() - Duration::seconds(age);
+            record_reauth_at(&session, ann, at).await.unwrap();
+            let found = reauthenticated(&session, ann).await.unwrap();
+            assert_eq!(found, lives, "{age} s old");
+        }
+
+        record_reauth(&session, ann).await.unwrap();
+        assert!(!reauthenticated(&session, bob).await.unwrap());
+        // Ann's sessions were ended since.
+        let mut ann = ann.clone();
+        ann.session_key = vec![0; 16];
+        assert!(!reauthenticated(&session, &ann).await.unwrap());
     }
 }

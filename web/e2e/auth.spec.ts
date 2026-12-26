@@ -6,6 +6,7 @@ import {
   Authenticator,
   call,
   enrol,
+  expectOnlyInter,
   firstSignIn,
   giveCode,
   givePassword,
@@ -176,9 +177,14 @@ test('Google is linked in the settings, and can be asked for a code', async ({
   request
 }) => {
   await addUser(request, 'gil@e2e.test', 'Gil');
-  const { authenticator } = await firstSignIn(page, 'gil@e2e.test');
+  const { authenticator, recovery } = await firstSignIn(page, 'gil@e2e.test');
   await page.getByRole('link', { name: 'Settings' }).click();
   await atGoogle(request, 'gil@e2e.test', 'Gil');
+  // Linking takes a code.
+  await page.getByLabel('Code', { exact: true }).fill('aaaa-aaaa-aaaa-aaaa');
+  await page.getByRole('button', { name: 'Link Google account' }).click();
+  await expect(page.getByRole('alert')).toHaveText('That code is not correct.');
+  await page.getByLabel('Code', { exact: true }).fill(recovery[0]);
   await page.getByRole('button', { name: 'Link Google account' }).click();
   await expect(page.getByRole('button', { name: 'Unlink Google account' })).toBeVisible();
 
@@ -238,6 +244,23 @@ test('an account made with Google enrols when it turns the code on', async ({
   await expect(olga.getByLabel('Current password')).toHaveCount(0);
   const ask = olga.getByLabel('Ask for a code after signing in with Google');
   await ask.click();
+
+  // Setting up an authenticator takes signing in with Google again, with the
+  // same account.
+  const again = olga.getByRole('link', { name: 'Sign in with Google again' });
+  await expect(olga.getByRole('alert')).toHaveText(
+    'Sign in with Google again to set up an authenticator.'
+  );
+  await expectOnlyInter(olga);
+  await atGoogle(request, 'mallory@e2e.test', 'Mallory');
+  await again.click();
+  await expect(olga.getByRole('alert')).toHaveText(
+    'That is not the Google account linked to yours.'
+  );
+  await ask.click();
+  await atGoogle(request, 'olga@e2e.test', 'Olga');
+  await again.click();
+  await expect(olga).toHaveURL('/settings');
   const { authenticator } = await enrol(olga);
   await expect(ask).toBeChecked();
   await signOut(olga);

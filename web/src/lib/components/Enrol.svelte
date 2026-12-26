@@ -9,8 +9,14 @@
   import ErrorText from './ErrorText.svelte';
   import QrCode from './QrCode.svelte';
 
-  /** Called once the codes have been saved. */
-  let { ondone }: { ondone: () => unknown } = $props();
+  interface Props {
+    /** Called once the codes have been saved. */
+    ondone: () => unknown;
+    /** Called on the way to Google, for a session that has to sign in again. */
+    onreauth?: () => void;
+  }
+
+  let { ondone, onreauth }: Props = $props();
 
   let enrolment = $state<Enrolment | null>(null);
   let codes = $state<string[] | null>(null);
@@ -40,6 +46,15 @@
   }
 </script>
 
+{#snippet failure()}
+  <ErrorText code={error} />
+  {#if error === 'reauth_required'}
+    <a class="button" href="/api/auth/google/start?reauth=1" rel="external" onclick={onreauth}>
+      {m.reauth_google()}
+    </a>
+  {/if}
+{/snippet}
+
 {#if codes}
   <h2>{m.recovery_title()}</h2>
   <p class="mute">{m.recovery_hint()}</p>
@@ -61,11 +76,11 @@
       {m.code()}
       <input bind:value={code} inputmode="numeric" autocomplete="one-time-code" required />
     </label>
-    <ErrorText code={error} />
+    {@render failure()}
     <button class="primary" disabled={busy}>{m.confirm()}</button>
   </form>
 {:else}
-  <ErrorText code={error} />
+  {@render failure()}
 {/if}
 
 <style>
