@@ -372,7 +372,12 @@ async fn finish(
 
     let file = Uuid::new_v4();
     let path = format!("audio/{file}/original");
-    state.storage.put(&path, &partial).await?;
+    if let Err(error) = state.storage.put(&path, &partial).await {
+        // `put` tries only once to remove what it wrote, which fails too if
+        // the connection is what broke.
+        discard(state, &path).await;
+        return Err(error.into());
+    }
     let item = match record(state, user, id, &upload, file, &path, &audio, &sha256).await {
         Ok(item) => item,
         Err(Failed::Nothing(error)) => {
@@ -454,7 +459,7 @@ async fn record(
     Ok(item)
 }
 
-/// Removes a stored file that got no row, now or else by a job.
+/// Removes what may be stored for a file without a row, now or else by a job.
 async fn discard(state: &AppState, path: &str) {
     if state.storage.delete(path).await.is_err() {
         let job = Jobs::enqueue(&state.db, purge::JOB, json!({ "path": path })).await;

@@ -396,9 +396,11 @@ async fn unreachable_storage_leaves_no_file_and_can_be_retried(pool: PgPool) {
     let id = started(&app, &ann, group, "a.flac", bytes.len()).await;
     let failed = send(&app, &ann, id, 0, bytes.clone()).await;
     assert_eq!(failed, (503, json!({ "code": "storage_unavailable" })));
-    for table in ["items", "files", "jobs"] {
+    for table in ["items", "files"] {
         assert_eq!(count(&app.db, table).await, 0, "{table}");
     }
+    let processing = "(SELECT 1 FROM jobs WHERE kind = 'process_audio') AS processing";
+    assert_eq!(count(&app.db, processing).await, 0);
     let all = json!({ "received": bytes.len() });
     assert_eq!(received(&app, &ann, id).await, (200, all));
 
@@ -429,6 +431,16 @@ async fn an_sftp_server_that_does_not_answer_is_503(pool: PgPool) {
     let failed = upload(&app, &ann, group, "a.flac", &flac()).await;
     assert_eq!(failed, (503, json!({ "code": "storage_unavailable" })));
     assert_eq!(count(&app.db, "files").await, 0);
+    assert_eq!(count(&app.db, "uploads").await, 1);
+    // What was written could not be removed either, so a job will.
+    let (kind, payload): (String, Value) = sqlx::query_as("SELECT kind, payload FROM jobs")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(kind, "delete_file");
+    let path = payload["path"].as_str().unwrap();
+    let parts: Vec<&str> = path.split('/').collect();
+    assert!(matches!(parts[..], ["audio", id, "original"] if id.parse::<Uuid>().is_ok()));
 }
 
 #[sqlx::test(migrations = false)]
