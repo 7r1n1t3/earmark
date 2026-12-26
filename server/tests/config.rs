@@ -173,3 +173,88 @@ fn missing_file_is_named() {
         .to_string();
     assert!(message.contains("/nonexistent/config.toml"), "{message}");
 }
+
+/// Loads a bad config and checks that neither error rendering shows `secret`.
+fn err_without(secret: &str, toml: &str, env: &[(&str, &str)]) -> String {
+    let error = load(toml, env).err().expect("expected a config error");
+    let (display, debug) = (error.to_string(), format!("{error:?}"));
+    assert!(!display.contains(secret), "Display leaks: {display}");
+    assert!(!debug.contains(secret), "Debug leaks: {debug}");
+    display
+}
+
+#[test]
+fn syntax_error_gives_position_without_the_line() {
+    let toml = FULL.replace("\"from-file\"", "\"s3cretvalue");
+    let line = 1 + toml.lines().position(|l| l.contains("s3cret")).unwrap();
+    let message = err_without("s3cret", &toml, &[]);
+    assert!(message.contains("config.toml"), "{message}");
+    assert!(
+        message.contains(&format!("line {line}, column ")),
+        "{message}"
+    );
+}
+
+#[test]
+fn wrong_type_names_key_and_type_only() {
+    for (line, secret) in [
+        ("password = 987654321", "987654321"),
+        ("password = [\"s3cretvalue\"]", "s3cretvalue"),
+        ("password = { a = \"s3cretvalue\" }", "s3cretvalue"),
+    ] {
+        let toml = FULL.replace("password = \"from-file\"", line);
+        let message = err_without(secret, &toml, &[]);
+        assert_eq!(message, "invalid setting email.password: expected a string");
+    }
+}
+
+#[test]
+fn wrong_type_in_google_section_is_not_echoed() {
+    let toml = format!("{FULL}[auth.google]\nclient_id = \"id\"\nclient_secret = 987654321\n");
+    let message = err_without("987654321", &toml, &[]);
+    assert_eq!(
+        message,
+        "invalid setting auth.google.client_secret: expected a string"
+    );
+}
+
+#[test]
+fn rejected_values_from_the_file_are_not_echoed() {
+    for (from, to, secret, key) in [
+        ("587", "\"s3cretvalue\"", "s3cretvalue", "email.smtp_port"),
+        ("587", "987654321", "987654321", "email.smtp_port"),
+        (
+            "\"starttls\"",
+            "\"s3cretvalue\"",
+            "s3cretvalue",
+            "email.tls",
+        ),
+    ] {
+        let message = err_without(secret, &FULL.replace(from, to), &[]);
+        assert!(message.contains(key), "{message}");
+    }
+}
+
+#[test]
+fn rejected_values_from_env_are_not_echoed() {
+    for (name, key) in [
+        ("APP__EMAIL__SMTP_PORT", "email.smtp_port"),
+        ("APP__EMAIL__TLS", "email.tls"),
+        ("APP__STORAGE__MAX_CONNECTIONS", "storage.max_connections"),
+        // Replaces the whole section with text.
+        ("APP__EMAIL", "email."),
+    ] {
+        let message = err_without("s3cretvalue", FULL, &[(name, "s3cretvalue")]);
+        assert!(message.contains(key), "{message}");
+    }
+}
+
+#[test]
+fn malformed_env_name_does_not_echo_its_value() {
+    for name in ["APP__", "APP____X"] {
+        // Ignored or rejected are both fine, as long as nothing leaks.
+        if let Err(error) = load(FULL, &[(name, "s3cretvalue")]) {
+            assert!(!format!("{error} {error:?}").contains("s3cretvalue"));
+        }
+    }
+}

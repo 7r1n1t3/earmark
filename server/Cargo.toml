@@ -11,6 +11,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+# The version figment parses with, so both agree on what is valid.
+toml = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
 # Pinned: 0.15.1 needs tower-sessions-core 0.15, which axum-login 0.18 does not use.
 tower-sessions-sqlx-store = { version = "=0.15.0", features = ["postgres"] }

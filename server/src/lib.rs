@@ -6,7 +6,11 @@ use std::path::Path;
 // Pinned in Cargo.toml ahead of the session layer that will use it.
 use tower_sessions_sqlx_store as _;
 
-use axum::{Router, http::StatusCode, routing::get};
+use axum::{
+    Router,
+    http::StatusCode,
+    routing::{any, get},
+};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::error::AppError;
@@ -26,7 +30,7 @@ pub fn app(web_dir: &Path) -> Router {
     Router::new()
         .nest("/api", api)
         // `nest` does not route "/api/" to the nested fallback.
-        .route("/api/", get(not_found))
+        .route("/api/", any(not_found))
         .nest_service("/_app", assets)
         .fallback_service(spa)
 }

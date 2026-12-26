@@ -47,9 +47,11 @@ async fn health_is_ok() {
 #[tokio::test]
 async fn unknown_api_path_is_a_json_404() {
     for uri in ["/api", "/api/", "/api/nope"] {
-        let (status, body) = send(app(&web_dir("api404")), "GET", uri).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
-        assert_eq!(body, r#"{"code":"not_found"}"#, "{uri}");
+        for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
+            let (status, body) = send(app(&web_dir("api404")), method, uri).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+            assert_eq!(body, r#"{"code":"not_found"}"#, "{method} {uri}");
+        }
     }
 }
 

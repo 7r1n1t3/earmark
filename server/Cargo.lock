@@ -881,6 +881,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
+ "toml",
  "tower",
  "tower-http",
  "tower-sessions-sqlx-store",
