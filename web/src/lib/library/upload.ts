@@ -4,12 +4,19 @@ import { ApiError, errorCode, fail } from '$lib/api/client';
 const CHUNK = 8 * 1024 * 1024;
 /** Attempts in a row that bring nothing before the upload is given up. */
 const ATTEMPTS = 5;
+/** Storing a large file takes a while: how often it is asked after, and how far apart. */
+const BUSY_ATTEMPTS = 120;
+const BUSY_PAUSE = 15_000;
 
-/** `upload` is what to take up again, or null if a retry could not work. */
+/**
+ * `upload` is what to take up again, or null if a retry could not work. `sent`
+ * says that the last chunk went out and nothing has said what became of it.
+ */
 export class UploadFailed extends ApiError {
   constructor(
     code: string,
-    readonly upload: string | null
+    readonly upload: string | null,
+    readonly sent = false
   ) {
     super(code);
   }
@@ -18,6 +25,8 @@ export class UploadFailed extends ApiError {
 interface Options {
   /** An upload that failed earlier. */
   upload?: string | null;
+  /** Its `UploadFailed.sent`. */
+  sent?: boolean;
   onProgress?: (sent: number, size: number) => void;
   chunk?: number;
   /** Milliseconds before the second attempt; each further one waits longer. */
@@ -55,7 +64,8 @@ export async function uploadFile(group: string, file: File, options: Options = {
 
   const refused = (answer: Answer): UploadFailed => {
     const error = fail(answer.body?.code ?? 'internal', answer.body);
-    return new UploadFailed(error.code, passing.includes(error.code) ? id : null);
+    const again = passing.includes(error.code) ? id : null;
+    return new UploadFailed(error.code, again, again !== null && finishing);
   };
 
   if (id === null) {
@@ -74,7 +84,9 @@ export async function uploadFile(group: string, file: File, options: Options = {
   // Where the server is, unless the last answer said.
   let unknown = options.upload != null;
   let failures = 0;
-  let finishing = false;
+  let busy = 0;
+  // Once the last chunk is out, an upload that is gone has become the item.
+  let finishing = options.sent ?? false;
   let failure: Answer = { status: 0, body: { code: 'network' } };
 
   while (failures < ATTEMPTS) {
@@ -108,10 +120,12 @@ export async function uploadFile(group: string, file: File, options: Options = {
     if (answer.status === 200) {
       offset = answer.body!.received!;
       failures = 0;
+      finishing = false;
       continue;
     }
     if (answer.status === 409 && answer.body?.code === 'offset_mismatch') {
       offset = answer.body.received!;
+      finishing &&= offset >= file.size;
       failures++;
       failure = answer;
       continue;
@@ -120,10 +134,18 @@ export async function uploadFile(group: string, file: File, options: Options = {
     failure = answer;
     const code = answer.body?.code ?? 'internal';
     if (!passing.includes(code) && answer.status < 500) throw refused(answer);
-    finishing ||= last && (answer.status === 0 || code === 'upload_busy');
+    // This one answer says that the file is not stored. Any other failure of
+    // the last chunk leaves it open: it may have arrived.
+    if (code === 'storage_unavailable') finishing = false;
+    else finishing ||= last;
     unknown = true;
-    failures++;
-    await wait(pause * failures);
+    if (code === 'upload_busy' && finishing && busy < BUSY_ATTEMPTS) {
+      busy++;
+      await wait(Math.min(pause * busy, BUSY_PAUSE));
+    } else {
+      failures++;
+      await wait(pause * failures);
+    }
   }
   throw refused(failure);
 }

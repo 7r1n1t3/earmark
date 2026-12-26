@@ -119,9 +119,13 @@ export function createPlayer({ audio, save, probe }: Deps) {
 
   function skip(by: number) {
     if (!state.track) return;
-    const at = queue.indexOf(state.track.id);
-    const next = at < 0 ? undefined : tracks.get(queue[at + by]);
-    if (next) load(next, true);
+    let at = queue.indexOf(state.track.id);
+    if (at < 0) return;
+    // An id without a track is an item that has been removed since.
+    for (at += by; at >= 0 && at < queue.length; at += by) {
+      const next = tracks.get(queue[at]);
+      if (next) return load(next, true);
+    }
   }
 
   /** Goes to a fraction of the track, starting it if it is not the one on. */
@@ -143,10 +147,14 @@ export function createPlayer({ audio, save, probe }: Deps) {
     set({ format });
     const track = state.track;
     if (!track || el().src.endsWith(address(track))) return;
-    const [at, playing] = [el().currentTime, state.playing];
+    // Until the file has said how long it is, as just after another switch, the
+    // element is at the start and only the state knows the place. A place not
+    // yet gone to is kept as it is.
+    const at = el().readyState && !pending ? el().currentTime : state.time;
+    const [playing, waiting] = [state.playing, pending];
     load(track, playing);
     if (!playing) set({ playing: false });
-    pending = () => at;
+    pending = waiting ?? (() => at);
     set({ time: at });
   }
 

@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
-import { addUser, expectOnlyInter, firstSignIn } from './helpers';
+import type { Locator, Page } from '@playwright/test';
+import { blocked, expect, test } from './fixtures';
+import { addUser, call, expectOnlyInter, firstSignIn } from './helpers';
 
 /** A mono 16-bit WAV with a tone that swells, so that its waveform has a shape. */
 function wav(seconds: number, rate = 44_100): Buffer {
@@ -34,6 +35,25 @@ const item = (page: Page, title: string) => page.getByRole('article', { name: ti
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name });
 const player = (page: Page) => page.getByRole('contentinfo', { name: 'Player' });
 const main = (page: Page) => page.getByRole('main');
+
+/** Where the player is in its two-minute track, in seconds. */
+async function position(page: Page): Promise<number> {
+  const text = await player(page).getByText(/ \/ 2:00$/).innerText();
+  const [minutes, seconds] = text.split(' /')[0].split(':').map(Number);
+  return minutes * 60 + seconds;
+}
+
+/** Waits for the player to be further than `from`, and returns where it is. */
+async function playsPast(page: Page, from: number): Promise<number> {
+  await expect.poll(() => position(page)).toBeGreaterThan(from);
+  return position(page);
+}
+
+/** To another page, so that the next `openGroup` opens the group anew. */
+async function leaveGroup(page: Page) {
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await expect(main(page).getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+}
 
 /** The group's own page, by way of the sidebar. */
 async function openGroup(page: Page, name: string) {
@@ -157,11 +177,11 @@ test.describe.serial('the library', () => {
     await item(owner, 'Long tone').getByRole('button', { name: 'Play Long tone' }).click();
     const bar = player(owner);
     await expect(bar.getByRole('button', { name: 'Pause Long tone' })).toBeVisible();
-    await expect(bar.getByText('0:01 / 2:00')).toBeVisible();
+    let at = await playsPast(owner, 0);
     await owner.getByRole('link', { name: 'Settings' }).click();
     await expect(owner.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     await expect(bar.getByRole('button', { name: 'Pause Long tone' })).toBeVisible();
-    await expect(bar.getByText('0:03 / 2:00')).toBeVisible();
+    at = await playsPast(owner, at);
 
     const saved = owner.waitForResponse(
       (response) => response.url().endsWith('/api/me') && response.request().method() === 'PATCH'
@@ -170,7 +190,8 @@ test.describe.serial('the library', () => {
     await bar.getByLabel('Playback format').selectOption('original');
     await fetched;
     expect((await saved).ok()).toBe(true);
-    await expect(bar.getByText('0:05 / 2:00')).toBeVisible();
+    // From where it was, not from the start.
+    await playsPast(owner, at);
     await expect(owner.getByRole('main').getByLabel('Playback format')).toHaveValue('original');
 
     await bar.getByRole('button', { name: 'Next' }).click();
@@ -237,6 +258,15 @@ test.describe.serial('the library', () => {
       'https://open.spotify.com/album/kind-of-blue'
     );
     await expect(card.getByRole('link', { name: 'Deezer' })).toBeVisible();
+    // The cover is on another site, which the tests do not reach.
+    await card.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => blocked)
+      .toContain(
+        'https://coverartarchive.org/release-group/11111111-1111-1111-1111-111111111111/front-250'
+      );
+    await expect(card.locator('img')).toHaveCount(0);
+    await expect(card.getByText('Album', { exact: true })).toBeVisible();
     await expect(card.getByRole('button', { name: /^Play/ })).toHaveCount(0);
     await expect(card.locator('canvas')).toHaveCount(0);
   });
@@ -340,6 +370,40 @@ test.describe.serial('the library', () => {
     await share.getByRole('listitem').last().getByRole('button', { name: 'Revoke' }).click();
     await expect(share.getByRole('listitem')).toHaveCount(1);
     await share.getByRole('button', { name: 'Close' }).click();
+  });
+
+  test('changes others made to the groups show when a page is opened', async () => {
+    const top = owner.url().split('/group/')[1];
+    const made = await call<{ id: string }>(owner, '/groups', {
+      name: 'Fleeting',
+      parent_id: top
+    });
+    const heading = main(reader).getByRole('heading', { level: 2, name: 'Fleeting' });
+    await leaveGroup(reader);
+    await openGroup(reader, 'Rainy evenings');
+    await expect(heading).toBeVisible();
+
+    await leaveGroup(reader);
+    await owner.evaluate((id) => fetch(`/api/groups/${id}`, { method: 'DELETE' }), made.id);
+    // The page's first look at the groups is held back, so that it asks for the
+    // items of the subgroup that is gone.
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let first = true;
+    await reader.route('**/api/groups', async (route) => {
+      if (first) {
+        first = false;
+        await held;
+      }
+      await route.continue();
+    });
+    await openGroup(reader, 'Rainy evenings');
+    await expect(item(reader, 'Kind of Blue')).toBeVisible();
+    await expect(heading).toHaveCount(0);
+    await expect(main(reader).getByRole('alert')).toHaveCount(0);
+    const late = reader.waitForResponse((response) => response.url().endsWith('/api/groups'));
+    release();
+    await late;
   });
 
   test('an editor removes only what they added', async ({ browser }) => {

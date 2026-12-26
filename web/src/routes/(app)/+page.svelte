@@ -1,13 +1,16 @@
 <!-- The library: the groups at the top, those shared with the user among them. -->
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import ErrorText from '$lib/components/ErrorText.svelte';
   import GroupForm from '$lib/components/library/GroupForm.svelte';
-  import { library } from '$lib/library/groups.svelte';
+  import { library, loadGroups } from '$lib/library/groups.svelte';
   import { colorOf, flatten } from '$lib/library/tree';
   import { m } from '$lib/paraglide/messages.js';
 
   let adding = $state(false);
+
+  onMount(loadGroups);
 
   const top = $derived(flatten(library.groups ?? []).filter((row) => row.depth === 0));
 </script>

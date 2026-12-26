@@ -7,11 +7,18 @@ export const library = $state<{ groups: Group[] | null; error: string | null }>(
   error: null
 });
 
+let latest = 0;
+
+/** Others change the groups too, so a view that opens asks again. */
 export async function loadGroups() {
+  const turn = ++latest;
   try {
-    library.groups = await api<Group[]>('GET', '/groups');
+    const groups = await api<Group[]>('GET', '/groups');
+    // An answer that was overtaken would bring back what has gone since.
+    if (turn !== latest) return;
+    library.groups = groups;
     library.error = null;
   } catch (thrown) {
-    library.error = errorCode(thrown);
+    if (turn === latest) library.error = errorCode(thrown);
   }
 }

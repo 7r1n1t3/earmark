@@ -123,4 +123,50 @@ describe('an upload', () => {
     server([['POST', 413, { code: 'file_too_large' }]]);
     await expect(send()).rejects.toMatchObject({ code: 'file_too_large', upload: null });
   });
+
+  const last: Step[] = [created, ['PATCH', 409, { code: 'offset_mismatch', received: 8 }]];
+  const failing = () =>
+    send().then(
+      () => null,
+      (thrown) => thrown as UploadFailed
+    );
+
+  it('counts a 404 as stored after a gateway timeout on the last chunk', async () => {
+    server([...last, ['PATCH', 504], ['GET', 404, { code: 'not_found' }]]);
+    await expect(send()).resolves.toBeUndefined();
+  });
+
+  it('remembers over a retry that the last chunk was sent', async () => {
+    const unreachable: Step[] = Array(4).fill(['GET', 'drop']);
+    server([...last, ['PATCH', 504], ...unreachable]);
+    const failed = await failing();
+    expect([failed!.upload, failed!.sent]).toEqual(['u', true]);
+
+    server([['GET', 404, { code: 'not_found' }]]);
+    await expect(send({ upload: failed!.upload, sent: failed!.sent })).resolves.toBeUndefined();
+  });
+
+  it('does not take a 404 for success while the last chunk was never sent', async () => {
+    server([['GET', 404, { code: 'not_found' }]]);
+    await expect(send({ upload: 'u' })).rejects.toMatchObject({ code: 'not_found', upload: null });
+  });
+
+  it('nor after the server said that it did not store the file', async () => {
+    const away: Step[] = [
+      ['PATCH', 503, { code: 'storage_unavailable' }],
+      ['GET', 404, { code: 'not_found' }]
+    ];
+    server([...last, ...away]);
+    await expect(send()).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('waits for as long as the server is busy storing', async () => {
+    const busy: Step[] = [];
+    for (let i = 0; i < 20; i++) {
+      busy.push(['PATCH', 409, { code: 'upload_busy' }], ['GET', 200, { received: 10 }]);
+    }
+    const { steps } = server([...last, ...busy, ['PATCH', 404, { code: 'not_found' }]]);
+    await expect(send()).resolves.toBeUndefined();
+    expect(steps).toEqual([]);
+  });
 });

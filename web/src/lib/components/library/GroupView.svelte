@@ -1,6 +1,6 @@
 <!-- A group and its subgroups, with their items. -->
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, errorCode } from '$lib/api/client';
   import { library, loadGroups } from '$lib/library/groups.svelte';
@@ -69,10 +69,21 @@
       preparing = lists.some(([, list]) => list.some((item) => item.file?.status === 'preparing'));
     } catch (thrown) {
       if (turn !== latest || gone) return;
-      error = errorCode(thrown);
+      const code = errorCode(thrown);
+      if (code === 'not_found') {
+        // A group has gone since the list was read: read it again.
+        const asked = ids;
+        await loadGroups();
+        // With other groups to show, the effect below loads them.
+        if (gone || !group || ids !== asked) return;
+        if (turn !== latest) return;
+      }
+      error = code;
     }
     if (preparing) timer = setTimeout(load, POLL);
   }
+
+  onMount(loadGroups);
 
   // On arrival, when the subgroups change, and when an upload is stored.
   $effect(() => {

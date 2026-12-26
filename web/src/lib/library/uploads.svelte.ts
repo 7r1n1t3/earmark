@@ -13,6 +13,8 @@ export interface Job {
   error: string | null;
   /** What a retry takes up again; null for a fresh start. */
   upload: string | null;
+  /** The last chunk went out, so the item may exist already. */
+  sent: boolean;
 }
 
 /** `stored` counts the items made, for pages to load them again. */
@@ -30,7 +32,8 @@ export function addFiles(group: string, files: Iterable<File>) {
       state: 'waiting',
       progress: 0,
       error: null,
-      upload: null
+      upload: null,
+      sent: false
     });
   }
   work();
@@ -57,6 +60,7 @@ async function work() {
     try {
       await uploadFile(current.group, current.file, {
         upload: current.upload,
+        sent: current.sent,
         onProgress: (sent, size) => (current.progress = size ? sent / size : 0)
       });
       dismiss(current);
@@ -64,7 +68,9 @@ async function work() {
     } catch (thrown) {
       current.state = 'failed';
       current.error = errorCode(thrown);
-      current.upload = thrown instanceof UploadFailed ? thrown.upload : null;
+      const failed = thrown instanceof UploadFailed ? thrown : null;
+      current.upload = failed?.upload ?? null;
+      current.sent = failed?.sent ?? false;
     }
   }
   working = false;

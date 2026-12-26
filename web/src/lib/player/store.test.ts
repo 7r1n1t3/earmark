@@ -141,4 +141,30 @@ describe('the player', () => {
     audio.dispatchEvent(new Event('ended'));
     expect(state().track).toBeNull();
   });
+
+  it('keeps the place over two quick changes of format', () => {
+    const { player, audio, state } = setup();
+    player.play('a', ['a']);
+    audio.loaded(100);
+    audio.currentTime = 42;
+    audio.dispatchEvent(new Event('timeupdate'));
+    player.setFormat('original');
+    // The new file has said nothing yet, and the element is at the start.
+    audio.currentTime = 0;
+    audio.readyState = 0;
+    player.setFormat('mp3');
+    expect(state().time).toBe(42);
+    audio.loaded(100);
+    expect(audio.currentTime).toBe(42);
+  });
+
+  it('passes over an item that has been removed', () => {
+    const { player, audio, state } = setup();
+    player.play('a', ['a', 'b', 'c']);
+    player.forget('b');
+    audio.dispatchEvent(new Event('ended'));
+    expect(state().track?.id).toBe('c');
+    player.skip(-1);
+    expect(state().track?.id).toBe('a');
+  });
 });

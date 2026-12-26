@@ -9,6 +9,9 @@ export default defineConfig({
     ...devices['Desktop Chrome'],
     baseURL: 'http://127.0.0.1:8765',
     locale: 'en-US',
+    // The tests run against stand-ins. No name outside this machine resolves,
+    // whatever `e2e/fixtures.ts` may miss.
+    launchOptions: { args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] },
     trace: 'retain-on-failure'
   },
   webServer: {
