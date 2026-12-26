@@ -106,6 +106,14 @@ a {
   color: inherit;
 }
 
+/* Inter is the only font: browsers give these a monospace one. */
+code,
+kbd,
+pre,
+samp {
+  font-family: inherit;
+}
+
 h1 {
   font-size: 28px;
   letter-spacing: -0.03em;

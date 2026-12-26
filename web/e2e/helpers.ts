@@ -80,15 +80,28 @@ export async function giveCode(page: Page, authenticator: Authenticator) {
   await page.getByRole('button', { name: 'Confirm' }).click();
 }
 
+/** Inter is the only font: nothing on screen may fall back to another. */
+export async function expectOnlyInter(page: Page) {
+  const others = await page.locator('body *').evaluateAll((elements) =>
+    elements
+      .filter((element) => !['SCRIPT', 'STYLE'].includes(element.tagName))
+      .map((element) => `${element.tagName}: ${getComputedStyle(element).fontFamily}`)
+      .filter((entry) => !entry.includes(': "Inter Variable"'))
+  );
+  expect(others).toEqual([]);
+}
+
 /** Enrols an authenticator where the page asks for one, and passes its codes. */
 export async function enrol(page: Page) {
   await expect(page.getByRole('img', { name: 'QR code' })).toBeVisible();
+  await expectOnlyInter(page);
   const secret = (await page.getByTestId('totp-secret').innerText()).replace(/\s/g, '');
   const authenticator = new Authenticator(secret);
   await page.getByLabel('Code', { exact: true }).fill(await authenticator.code());
   await page.getByRole('button', { name: 'Confirm' }).click();
   const codes = page.getByTestId('recovery-codes').getByRole('listitem');
   await expect(codes).toHaveCount(10);
+  await expectOnlyInter(page);
   const recovery = await codes.allInnerTexts();
   await page.getByRole('button', { name: 'I have saved the codes' }).click();
   return { authenticator, recovery };

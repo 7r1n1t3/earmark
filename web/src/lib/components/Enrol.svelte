@@ -83,6 +83,7 @@
   }
 
   code {
+    font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
     user-select: all;
   }
@@ -93,7 +94,7 @@
     padding: 10px 12px;
     border: 1px solid var(--line);
     border-radius: 8px;
-    font-family: ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
     user-select: all;
   }
 </style>
