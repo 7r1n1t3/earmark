@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use figment::Jail;
-use music_library::config::{Config, ConfigError, Tls};
+use music_library::config::{Config, ConfigError, Tls, origin};
 
 const FULL: &str = r#"
 [server]
@@ -256,5 +256,37 @@ fn malformed_env_name_does_not_echo_its_value() {
         if let Err(error) = load(FULL, &[(name, "s3cretvalue")]) {
             assert!(!format!("{error} {error:?}").contains("s3cretvalue"));
         }
+    }
+}
+
+#[test]
+fn public_url_must_have_an_origin() {
+    for url in [
+        "music.example.com",
+        "localhost:8080",
+        "file:///srv/music",
+        "data:,x",
+    ] {
+        let env = [("APP__SERVER__PUBLIC_URL", url)];
+        assert_eq!(
+            err(FULL, &env),
+            "invalid setting server.public_url: expected an http or https URL",
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn origin_is_what_a_browser_sends() {
+    for (url, expected) in [
+        ("https://Music.Example.com/", "https://music.example.com"),
+        (
+            "https://music.example.com:443/app",
+            "https://music.example.com",
+        ),
+        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+        ("http://[::1]:80/", "http://[::1]"),
+    ] {
+        assert_eq!(origin(url).as_deref(), Some(expected), "{url}");
     }
 }

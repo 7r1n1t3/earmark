@@ -1,7 +1,15 @@
-use std::{error::Error, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    error::Error,
+    io::{self, IsTerminal},
+    net::SocketAddr,
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
 use music_library::{
     app,
+    auth::password,
     config::Config,
     state::{self, AppState},
 };
@@ -19,7 +27,26 @@ async fn main() -> ExitCode {
     }
 }
 
+enum Command {
+    Serve,
+    CreateAdmin(String),
+}
+
+fn command() -> Result<Command, &'static str> {
+    let usage = "usage: music-library [create-admin <email>]";
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().map_err(|_| usage))
+        .collect::<Result<_, _>>()?;
+    match args.as_slice() {
+        [] => Ok(Command::Serve),
+        [command, email] if command == "create-admin" => Ok(Command::CreateAdmin(email.clone())),
+        _ => Err(usage),
+    }
+}
+
 async fn run() -> Result<(), Box<dyn Error>> {
+    let command = command()?;
     // Relative defaults assume the working directory is `server/`.
     let config_path = std::env::var_os("APP_CONFIG")
         .map_or_else(|| PathBuf::from("../config.toml"), PathBuf::from);
@@ -29,14 +56,23 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let db = database(&config.database.url)
         .await
         .map_err(|e| format!("cannot set up the database: {}", describe(&e)))?;
+    if let Command::CreateAdmin(email) = command {
+        return create_admin(&db, &email).await;
+    }
 
+    tokio::spawn(purge_sessions(db.clone()));
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!("listening on http://{}", listener.local_addr()?);
-    axum::serve(listener, app(AppState { db }, "../web/build".as_ref()))
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    let state = AppState::new(db, config.server.public_url);
+    let router = app(state, "../web/build".as_ref());
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown())
+    .await?;
     Ok(())
 }
 
@@ -47,6 +83,60 @@ async fn database(url: &str) -> Result<PgPool, sqlx::Error> {
         .await?;
     state::migrate(&db).await?;
     Ok(db)
+}
+
+async fn create_admin(db: &PgPool, email: &str) -> Result<(), Box<dyn Error>> {
+    let email = email.trim();
+    let name = match email.split_once('@') {
+        Some((name, domain)) if !name.is_empty() && !domain.is_empty() => name,
+        _ => return Err("not an email address".into()),
+    };
+    let password = read_password()?;
+    if !password::long_enough(&password) {
+        let min = password::MIN_CHARS;
+        return Err(format!("the password needs at least {min} characters").into());
+    }
+    sqlx::query(
+        "INSERT INTO users (email, name, password_hash, is_admin)
+         VALUES ($1::citext, $2, $3, true)",
+    )
+    .bind(email)
+    .bind(name)
+    .bind(password::hash(password).await)
+    .execute(db)
+    .await
+    .map_err(|e| match e.as_database_error() {
+        Some(e) if e.is_unique_violation() => "a user with this email already exists".to_owned(),
+        _ => format!("cannot create the user: {}", describe(&e)),
+    })?;
+    eprintln!("created the admin {email}");
+    Ok(())
+}
+
+/// Asked for twice without echo at a terminal, else the first line of stdin.
+/// Never an argument, which other users of the machine could read.
+fn read_password() -> Result<String, Box<dyn Error>> {
+    if io::stdin().is_terminal() {
+        let password = rpassword::prompt_password("Password: ")?;
+        if rpassword::prompt_password("Repeat password: ")? != password {
+            return Err("the passwords differ".into());
+        }
+        return Ok(password);
+    }
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+/// Hourly, starting now.
+async fn purge_sessions(db: PgPool) {
+    let mut hourly = tokio::time::interval(Duration::from_secs(3600));
+    loop {
+        hourly.tick().await;
+        if let Err(e) = state::purge_sessions(&db).await {
+            eprintln!("cannot delete expired sessions: {}", describe(&e));
+        }
+    }
 }
 
 /// A database error for the log. The URL can hold a password, and some of

@@ -22,7 +22,10 @@ fn web_dir(test: &str) -> PathBuf {
 /// The app with a database that is never connected to.
 fn app(web_dir: &Path) -> Router {
     let db = PgPool::connect_lazy("postgres://127.0.0.1/unused").unwrap();
-    music_library::app(AppState { db }, web_dir)
+    music_library::app(
+        AppState::new(db, "https://music.example.com".into()),
+        web_dir,
+    )
 }
 
 async fn send(app: Router, method: &str, uri: &str) -> (StatusCode, String) {

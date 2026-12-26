@@ -1,28 +1,54 @@
+pub mod api;
+pub mod auth;
 pub mod config;
 pub mod error;
 pub mod i18n;
+pub mod limit;
 pub mod state;
 
 use std::path::Path;
 
 use axum::{
     Router,
-    http::StatusCode,
-    routing::{any, get},
+    extract::{Request, State},
+    http::{Method, StatusCode, header::ORIGIN},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
 };
+use axum_login::AuthManagerLayerBuilder;
 use tower_http::services::{ServeDir, ServeFile};
+use tower_sessions::{Expiry, SessionManagerLayer, cookie::SameSite};
+use tower_sessions_sqlx_store::PostgresStore;
 
-use crate::{error::AppError, state::AppState};
+use crate::{auth::Backend, error::AppError, state::AppState};
 
 // `t!` looks these up from the crate root.
 rust_i18n::i18n!("locales", fallback = "en");
 
 /// The API under `/api`, and the built web app from `web_dir` everywhere else.
+///
+/// Sign-in needs the client's address, so serve it with
+/// `into_make_service_with_connect_info::<SocketAddr>()`.
 pub fn app(state: AppState, web_dir: &Path) -> Router {
+    let sessions = SessionManagerLayer::new(PostgresStore::new(state.db.clone()))
+        .with_secure(true)
+        .with_http_only(true)
+        .with_same_site(SameSite::Lax)
+        .with_expiry(Expiry::OnInactivity(auth::SESSION_LIFETIME));
+    let backend = Backend {
+        db: state.db.clone(),
+    };
     let api = Router::new()
         .route("/health", get(health))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/me", get(api::me::get).patch(api::me::patch))
         .fallback(not_found)
-        .method_not_allowed_fallback(method_not_allowed);
+        .route_layer(middleware::from_fn_with_state(state.clone(), same_origin))
+        // Set after the check, so a wrong method is still 405 and not 403.
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(AuthManagerLayerBuilder::new(backend, sessions).build());
 
     // Unknown paths are client-side routes and get the SPA shell. Hashed
     // assets are the exception: a missing one must be a 404, not HTML.
@@ -36,6 +62,20 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .nest_service("/_app", assets)
         .fallback_service(spa)
         .with_state(state)
+}
+
+/// Refuses a change that a page of another origin asked the browser to make.
+async fn same_origin(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let reads = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    let origin = request.headers().get(ORIGIN);
+    if reads || origin.is_some_and(|origin| origin.as_bytes() == state.origin.as_bytes()) {
+        next.run(request).await
+    } else {
+        AppError(StatusCode::FORBIDDEN, "bad_origin").into_response()
+    }
 }
 
 async fn health() -> StatusCode {

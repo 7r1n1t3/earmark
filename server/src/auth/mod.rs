@@ -1,0 +1,305 @@
+//! Who is signed in. A password is only the first factor: until the second one
+//! is given the session holds a *pending* login, which signs nobody in.
+
+pub mod password;
+
+use std::fmt;
+
+use axum::{
+    Json,
+    extract::{FromRequestParts, State},
+    http::{StatusCode, request::Parts},
+};
+use axum_login::{AuthUser as SessionUser, AuthnBackend};
+use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, types::Uuid};
+use tower_sessions::{
+    Expiry, Session,
+    cookie::time::{Duration, OffsetDateTime},
+};
+
+use crate::{
+    api::client_ip::ClientIp,
+    error::{ApiJson, AppError},
+    state::AppState,
+};
+
+/// How long a session lasts after signing in.
+pub const SESSION_LIFETIME: Duration = Duration::days(30);
+
+/// How long the second factor may take.
+const PENDING_LIFETIME: Duration = Duration::minutes(5);
+
+/// Where the session keeps a pending login.
+const PENDING_KEY: &str = "pending_login";
+
+/// No address is longer.
+const MAX_EMAIL_BYTES: usize = 254;
+
+pub type AuthSession = axum_login::AuthSession<Backend>;
+
+#[derive(Clone, sqlx::FromRow)]
+pub struct User {
+    pub id: Uuid,
+    pub email: String,
+    pub name: String,
+    pub password_hash: Option<String>,
+    pub is_admin: bool,
+    pub locale: String,
+    pub stream_format: String,
+    pub totp_on_google: bool,
+    pub session_key: Vec<u8>,
+}
+
+/// The id alone: the hash and the session key must not reach a log.
+impl fmt::Debug for User {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("User")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SessionUser for User {
+    type Id = Uuid;
+
+    fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// A session ends when this changes.
+    fn session_auth_hash(&self) -> &[u8] {
+        &self.session_key
+    }
+}
+
+const SELECT_USER: &str = "SELECT id, email::text AS email, name, password_hash, is_admin,
+    locale, stream_format, totp_on_google, session_key FROM users";
+
+pub async fn find_user(db: &PgPool, id: Uuid) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as(&format!("{SELECT_USER} WHERE id = $1"))
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// An email address and a password.
+pub struct Credentials {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Clone)]
+pub struct Backend {
+    pub db: PgPool,
+}
+
+impl AuthnBackend for Backend {
+    type User = User;
+    type Credentials = Credentials;
+    type Error = sqlx::Error;
+
+    /// Checks the first factor only: it does not sign anyone in.
+    async fn authenticate(&self, creds: Credentials) -> Result<Option<User>, sqlx::Error> {
+        let user: Option<User> = sqlx::query_as(&format!("{SELECT_USER} WHERE email = $1::citext"))
+            .bind(creds.email)
+            .fetch_optional(&self.db)
+            .await?;
+        let hash = user.as_ref().and_then(|user| user.password_hash.clone());
+        let matches = password::verify(creds.password, hash).await;
+        Ok(user.filter(|_| matches))
+    }
+
+    async fn get_user(&self, id: &Uuid) -> Result<Option<User>, sqlx::Error> {
+        find_user(&self.db, *id).await
+    }
+}
+
+/// The signed-in user; anyone else gets 401 `not_signed_in`.
+pub struct AuthUser(pub User);
+
+impl<S: Send + Sync> FromRequestParts<S> for AuthUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
+        let session = AuthSession::from_request_parts(parts, state)
+            .await
+            .map_err(|(status, _)| AppError(status, "internal"))?;
+        session
+            .user
+            .map(AuthUser)
+            .ok_or(AppError(StatusCode::UNAUTHORIZED, "not_signed_in"))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    user_id: Uuid,
+    /// The user's session key then, so that changing it ends this too.
+    session_key: Vec<u8>,
+    /// Seconds since the Unix epoch.
+    expires_at: i64,
+}
+
+/// Ends whatever the session held and records that `user` has passed the first
+/// factor, under a new session id.
+pub async fn begin_pending(
+    session: &Session,
+    user: &User,
+) -> Result<(), tower_sessions::session::Error> {
+    begin_pending_at(session, user, OffsetDateTime::now_utc()).await
+}
+
+async fn begin_pending_at(
+    session: &Session,
+    user: &User,
+    now: OffsetDateTime,
+) -> Result<(), tower_sessions::session::Error> {
+    session.flush().await?;
+    // Flushing alone would store the new contents under the old id.
+    session.cycle_id().await?;
+    let expires = now + PENDING_LIFETIME;
+    session.set_expiry(Some(Expiry::AtDateTime(expires)));
+    let pending = Pending {
+        user_id: user.id,
+        session_key: user.session_key.clone(),
+        expires_at: expires.unix_timestamp(),
+    };
+    session.insert(PENDING_KEY, pending).await
+}
+
+/// Whose second factor the session is waiting for, if it still is.
+pub async fn pending_user(session: &Session, db: &PgPool) -> Result<Option<User>, AppError> {
+    let Some(pending) = session.get::<Pending>(PENDING_KEY).await? else {
+        return Ok(None);
+    };
+    let expires = OffsetDateTime::from_unix_timestamp(pending.expires_at)
+        .ok()
+        .filter(|expires| *expires > OffsetDateTime::now_utc());
+    let user = match expires {
+        Some(_) => find_user(db, pending.user_id)
+            .await?
+            .filter(|user| user.session_key == pending.session_key),
+        None => None,
+    };
+    match (&user, expires) {
+        // Saving the session again must not lengthen its life.
+        (Some(_), Some(expires)) => session.set_expiry(Some(Expiry::AtDateTime(expires))),
+        _ => discard_pending(session).await?,
+    }
+    Ok(user)
+}
+
+/// Forgets a pending login: the password has to be given again.
+pub async fn discard_pending(session: &Session) -> Result<(), tower_sessions::session::Error> {
+    session.remove_value(PENDING_KEY).await?;
+    Ok(())
+}
+
+/// Signs `user` in. Call only once every factor they need has been checked.
+pub async fn complete_login(auth: &mut AuthSession, user: &User) -> Result<(), AppError> {
+    discard_pending(&auth.session).await?;
+    auth.session.cycle_id().await?;
+    auth.session
+        .set_expiry(Some(Expiry::OnInactivity(SESSION_LIFETIME)));
+    auth.login(user).await?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct Login {
+    email: String,
+    password: String,
+}
+
+/// What the client has to do next.
+#[derive(Serialize)]
+pub struct Next {
+    next: &'static str,
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    auth: AuthSession,
+    ApiJson(body): ApiJson<Login>,
+) -> Result<Json<Next>, AppError> {
+    let bad_credentials = AppError(StatusCode::UNAUTHORIZED, "bad_credentials");
+    let too_many = AppError(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts");
+    let email = body.email.trim();
+    // Postgres takes no NUL, and an over-long key would sit in memory.
+    if email.len() > MAX_EMAIL_BYTES || email.contains('\0') {
+        return Err(bad_credentials);
+    }
+    // Lower-cased the way citext compares, so each account has one count.
+    let email_key: String = sqlx::query_scalar("SELECT lower($1)")
+        .bind(email)
+        .fetch_one(&state.db)
+        .await?;
+    let ip = ip.to_string();
+    let limits = &state.limits;
+    if !limits.login_ip.attempt(&ip) {
+        return Err(too_many);
+    }
+    if !limits.login_email.attempt(&email_key) {
+        limits.login_ip.forget(&ip);
+        return Err(too_many);
+    }
+
+    let credentials = Credentials {
+        email: email.to_owned(),
+        password: body.password,
+    };
+    let user = auth
+        .authenticate(credentials)
+        .await?
+        .ok_or(bad_credentials)?;
+    // Only failures count.
+    limits.login_ip.forget(&ip);
+    limits.login_email.forget(&email_key);
+
+    begin_pending(&auth.session, &user).await?;
+    let enrolled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM totp WHERE user_id = $1 AND confirmed_at IS NOT NULL)",
+    )
+    .bind(user.id)
+    .fetch_one(&state.db)
+    .await?;
+    let next = if enrolled { "totp" } else { "enroll" };
+    Ok(Json(Next { next }))
+}
+
+pub async fn logout(mut auth: AuthSession) -> Result<StatusCode, AppError> {
+    // Also drops a pending login.
+    auth.logout().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use sqlx::PgPool;
+    use tower_sessions::{MemoryStore, Session};
+
+    use super::*;
+
+    #[sqlx::test]
+    async fn a_pending_login_expires_after_five_minutes(db: PgPool) {
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO users (email, name) VALUES ('ann@x.com', 'Ann') RETURNING id",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        let user = find_user(&db, id).await.unwrap().unwrap();
+        let session = Session::new(None, Arc::new(MemoryStore::default()), None);
+
+        for (age, lives) in [(299, true), (300, false)] {
+            let at = OffsetDateTime::now_utc() - Duration::seconds(age);
+            begin_pending_at(&session, &user, at).await.unwrap();
+            let found = pending_user(&session, &db).await.unwrap();
+            assert_eq!(found.is_some(), lives, "{age} s old");
+        }
+    }
+}

@@ -13,6 +13,7 @@ use figment::{
     value::Value,
 };
 use serde::{Deserialize, Deserializer, de::Error as _};
+use url::Url;
 
 const TEXT: &str = "a string";
 const NUMBER: &str = "a whole number in range";
@@ -189,8 +190,20 @@ impl Config {
                 expected: "a number from 1 to 6",
             });
         }
+        if origin(&config.server.public_url).is_none() {
+            return Err(ConfigError::Invalid {
+                key: "server.public_url".into(),
+                expected: "an http or https URL",
+            });
+        }
         Ok(config)
     }
+}
+
+/// The `Origin` a browser sends from a page at `url`, if it is a web address.
+pub fn origin(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
 }
 
 /// An absent setting and a blank one are both reported as missing.
