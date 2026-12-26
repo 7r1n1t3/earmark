@@ -6,6 +6,8 @@
 //! run more than once. A new kind of job is a [`Handler`] registered with
 //! [`Jobs::handle`], in [`crate::jobs()`](fn@crate::jobs).
 
+pub mod purge;
+
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;

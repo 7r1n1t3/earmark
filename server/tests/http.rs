@@ -6,7 +6,7 @@ use axum::{
     http::{Request, StatusCode},
     response::IntoResponse,
 };
-use music_library::{config::Auth, error::AppError, state::AppState};
+use music_library::{config::Auth, error::AppError, state::AppState, storage::Storage};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -32,6 +32,7 @@ fn app(web_dir: &Path) -> Router {
                 secret_key: "secret".into(),
                 google: None,
             },
+            Storage::fs(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap(),
         ),
         web_dir,
     )

@@ -9,6 +9,7 @@ pub mod mail;
 pub mod perm;
 pub mod seal;
 pub mod state;
+pub mod storage;
 
 use std::{path::Path, sync::Arc};
 
@@ -18,7 +19,7 @@ use axum::{
     http::{Method, StatusCode, header::ORIGIN},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, delete, get, patch, post},
+    routing::{any, delete, get, patch, post, put},
 };
 use axum_login::AuthManagerLayerBuilder;
 use sha2::{Digest, Sha256};
@@ -29,7 +30,7 @@ use tower_sessions_sqlx_store::PostgresStore;
 use crate::{
     auth::{Backend, google, invite},
     error::AppError,
-    jobs::Jobs,
+    jobs::{Jobs, purge},
     mail::Mailer,
     state::AppState,
 };
@@ -70,6 +71,20 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
             patch(api::groups::patch).delete(api::groups::delete),
         )
         .route("/groups/{id}/restore", post(api::groups::restore))
+        .route(
+            "/groups/{id}/items",
+            get(api::items::list).post(api::items::create),
+        )
+        .route(
+            "/items/{id}",
+            patch(api::items::patch).delete(api::items::delete),
+        )
+        .route("/items/{id}/restore", post(api::items::restore))
+        .route("/items/{id}/comment", put(api::comments::put))
+        .route(
+            "/trash",
+            get(api::items::trash).delete(api::items::empty_trash),
+        )
         .route("/me", get(api::me::get).patch(api::me::patch))
         .route("/me/password", post(api::me::password))
         .route("/me/google/link", post(google::link))
@@ -103,6 +118,7 @@ pub fn jobs(state: &AppState, mailer: Arc<dyn Mailer>) -> Jobs {
     };
     Jobs::new(state.db.clone())
         .handle(mail::JOB, deliver)
+        .handle(purge::JOB, purge::DeleteFile(state.storage.clone()))
         .handle(invite::RESET_JOB, invite::ResetMail(state.clone()))
 }
 

@@ -13,8 +13,10 @@ use music_library::{
     auth::{password, totp},
     config::{self, Config},
     i18n::Locale,
+    jobs::purge,
     mail::{Mail, Mailer, SmtpMailer},
     state::{self, AppState},
+    storage::Storage,
 };
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::net::TcpListener;
@@ -74,12 +76,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let mailer = SmtpMailer::new(&config.email)?;
-    tokio::spawn(purge_sessions(db.clone()));
+    let storage = Storage::sftp(&config.storage)?;
+    tokio::spawn(clean_up(db.clone()));
     let listener = TcpListener::bind(&listen)
         .await
         .map_err(|e| format!("cannot listen on {listen}: {e}"))?;
     eprintln!("listening on http://{}", listener.local_addr()?);
-    let state = AppState::new(db, config.server.public_url, &config.auth);
+    let state = AppState::new(db, config.server.public_url, &config.auth, storage);
     let jobs = music_library::jobs(&state, Arc::new(mailer));
     tokio::spawn(async move { jobs.work().await });
     let router = app(state, "../web/build".as_ref());
@@ -164,13 +167,16 @@ fn read_password() -> Result<String, Box<dyn Error>> {
     Ok(line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
-/// Hourly, starting now.
-async fn purge_sessions(db: PgPool) {
+/// Expired sessions and trash, hourly, starting now.
+async fn clean_up(db: PgPool) {
     let mut hourly = tokio::time::interval(Duration::from_secs(3600));
     loop {
         hourly.tick().await;
         if let Err(e) = state::purge_sessions(&db).await {
             eprintln!("cannot delete expired sessions: {}", describe(&e));
+        }
+        if let Err(e) = purge::expired(&db).await {
+            eprintln!("cannot purge the trash: {}", describe(&e));
         }
     }
 }

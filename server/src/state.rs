@@ -10,6 +10,7 @@ use crate::{
     config,
     limit::RateLimiter,
     seal::Sealer,
+    storage::Storage,
 };
 
 #[derive(Clone)]
@@ -23,13 +24,14 @@ pub struct AppState {
     pub reset_expiry_minutes: u32,
     pub limits: Arc<Limits>,
     pub sealer: Arc<Sealer>,
+    pub storage: Arc<Storage>,
     /// Absent without `[auth.google]`. Replace it to use another provider.
     pub google: Option<Arc<Google>>,
 }
 
 impl AppState {
     /// Panics if `public_url` has no origin, which `Config::load` rules out.
-    pub fn new(db: PgPool, public_url: String, auth: &config::Auth) -> AppState {
+    pub fn new(db: PgPool, public_url: String, auth: &config::Auth, storage: Storage) -> AppState {
         let origin = config::origin(&public_url).expect("an http or https public URL");
         let public_url = public_url.trim_end_matches('/');
         let google = auth.google.as_ref().map(|client| {
@@ -45,6 +47,7 @@ impl AppState {
             reset_expiry_minutes: auth.reset_expiry_minutes,
             limits: Arc::default(),
             sealer: Arc::new(Sealer::new(&auth.secret_key)),
+            storage: Arc::new(storage),
         }
     }
 }

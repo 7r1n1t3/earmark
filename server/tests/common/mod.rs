@@ -21,6 +21,7 @@ use music_library::{
     jobs::Jobs,
     mail::{Mail, Mailer},
     state::{self, AppState},
+    storage::Storage,
 };
 use reqwest::{
     Client, Response,
@@ -77,6 +78,9 @@ pub struct TestApp {
     base_url: String,
     /// The app's queue. Nothing runs it but [`TestApp::mail`] and the test.
     pub jobs: Jobs,
+    /// Stands in for the Storage Box: a folder of the test's own.
+    pub storage: Arc<Storage>,
+    storage_dir: TempDir,
     outbox: Arc<Outbox>,
 }
 
@@ -93,10 +97,13 @@ impl TestApp {
         // No test of the harness reads the web app, so the directory may be empty.
         let web_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("web");
         // The server's public URL is the loopback address it listens on.
-        let mut state = AppState::new(pool.clone(), base_url.clone(), &auth_config());
+        let storage_dir = TempDir::new();
+        let storage = Storage::fs(&storage_dir.0).expect("temporary storage");
+        let mut state = AppState::new(pool.clone(), base_url.clone(), &auth_config(), storage);
         change(&mut state);
         let outbox = Arc::new(Outbox::default());
         let jobs = music_library::jobs(&state, outbox.clone());
+        let storage = state.storage.clone();
         let router = app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>();
         // Dies with the test's runtime.
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -104,8 +111,15 @@ impl TestApp {
             db: pool,
             base_url,
             jobs,
+            storage,
+            storage_dir,
             outbox,
         }
+    }
+
+    /// Where [`storage`](Self::storage) keeps its files.
+    pub fn storage_dir(&self) -> &Path {
+        &self.storage_dir.0
     }
 
     /// Runs the jobs that are due, then returns every mail sent so far.
@@ -203,6 +217,24 @@ impl TestApp {
             .send()
             .await
             .unwrap()
+    }
+}
+
+/// A folder that goes when the test does.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> TempDir {
+        let name = format!("storage-{}", Uuid::new_v4());
+        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        TempDir(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

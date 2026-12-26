@@ -29,6 +29,8 @@ client_id = ""
 client_secret = ""
 
 [storage]
+# May end in ":port" (the box also takes standard SSH on 23). The server's host
+# key must be in known_hosts.
 host = "uXXXXXX.your-storagebox.de"
 user = "uXXXXXX"
 ssh_key_path = "/etc/music/storage_key"

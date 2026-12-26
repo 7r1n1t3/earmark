@@ -4,11 +4,11 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::{Json, extract::State, http::StatusCode};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, types::Uuid};
 
 use crate::{
-    api::me::is_valid_name,
+    api::{me::is_valid_name, present},
     auth::AuthUser,
     error::{ApiJson, ApiPath, AppError},
     perm::{self, Role},
@@ -190,13 +190,6 @@ pub struct Changes {
     color: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     parent_id: Option<Option<Uuid>>,
-}
-
-/// Tells a null apart from an absent field.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<T>>, D::Error> {
-    Option::deserialize(deserializer).map(Some)
 }
 
 /// Refuses to put `group` under itself or its own branch. Holds the owner's row

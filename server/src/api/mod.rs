@@ -1,3 +1,14 @@
+use serde::{Deserialize, Deserializer};
+
 pub mod client_ip;
+pub mod comments;
 pub mod groups;
+pub mod items;
 pub mod me;
+
+/// Tells a null apart from an absent field, with `#[serde(default)]`.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
