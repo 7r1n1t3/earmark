@@ -267,3 +267,7 @@ deploy/smoke.sh                         # the production stack, with a stand-in 
 ```
 
 Commits follow Conventional Commits; after cloning run `cog install-hook --all`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
