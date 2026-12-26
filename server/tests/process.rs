@@ -358,7 +358,7 @@ async fn an_outage_is_retried_every_30_minutes_for_48_hours(pool: PgPool) {
     for _ in 0..6 {
         make_due(&app.db).await;
         app.audio.run_due().await.unwrap();
-        app.jobs.run_due().await.unwrap();
+        app.deletions.run_due().await.unwrap();
         assert_eq!(jobs(&app.db).await, waiting);
     }
     sqlx::query("UPDATE jobs SET unavailable_since = now() - interval '47 hours'")
@@ -367,7 +367,7 @@ async fn an_outage_is_retried_every_30_minutes_for_48_hours(pool: PgPool) {
         .unwrap();
     make_due(&app.db).await;
     app.audio.run_due().await.unwrap();
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
     assert_eq!(jobs(&app.db).await, waiting);
     assert_eq!(original(&app.db, item).await.status, "preparing");
 
@@ -377,7 +377,7 @@ async fn an_outage_is_retried_every_30_minutes_for_48_hours(pool: PgPool) {
         .unwrap();
     make_due(&app.db).await;
     app.audio.run_due().await.unwrap();
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
     assert_eq!(jobs(&app.db).await, []);
     assert_eq!(original(&app.db, item).await.status, "failed");
 }
@@ -405,7 +405,7 @@ async fn an_mp3_that_cannot_be_stored_leaves_no_row_and_is_tried_again(pool: PgP
         ]
     );
     make_due(&app.db).await;
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
     app.audio.run_due().await.unwrap();
     assert_eq!(original(&app.db, item).await.status, "ready");
     assert_eq!(files_in(app.storage_dir()).len(), 2);
@@ -430,7 +430,7 @@ async fn an_item_purged_while_it_is_converted_leaves_no_mp3(pool: PgPool) {
     app.audio.run_due().await.unwrap();
     assert_eq!(files(&app.db, item).await.len(), 0);
     assert_eq!(jobs(&app.db).await, [("delete_file".to_owned(), 0, 0)]);
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
 
     // Only the original, which the real purge queues itself.
     let left = files_in(app.storage_dir());

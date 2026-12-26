@@ -39,6 +39,9 @@ use totp_rs::{Builder, Secret};
 /// The password of every account the tests make.
 pub const PASSWORD: &str = "correct horse battery";
 
+/// An `auth.secret_key` long enough to be accepted.
+pub const SECRET_KEY: &str = "tests only: not a real secret key";
+
 /// A mail as the stand-in for the SMTP server received it.
 #[derive(Clone)]
 pub struct SentMail {
@@ -81,6 +84,8 @@ pub struct TestApp {
     base_url: String,
     /// The app's queue. Nothing runs it but [`TestApp::mail`] and the test.
     pub jobs: Jobs,
+    /// The queue of stored files to remove, which only the test runs.
+    pub deletions: Jobs,
     /// The queue of conversions, which only the test runs.
     pub audio: Jobs,
     /// Stands in for the Storage Box: a folder of the test's own.
@@ -121,6 +126,7 @@ impl TestApp {
         change(&mut state);
         let outbox = Arc::new(Outbox::default());
         let jobs = music_library::jobs(&state, outbox.clone());
+        let deletions = music_library::delete_jobs(&state);
         let audio = music_library::audio_jobs(&state);
         let storage = state.storage.clone();
         let router = app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>();
@@ -130,6 +136,7 @@ impl TestApp {
             db: pool,
             base_url,
             jobs,
+            deletions,
             audio,
             storage,
             storage_dir,
@@ -290,7 +297,7 @@ fn auth_config() -> Auth {
     Auth {
         invite_expiry_hours: 72,
         reset_expiry_minutes: 30,
-        secret_key: "test secret key".to_owned(),
+        secret_key: SECRET_KEY.to_owned(),
         google: None,
     }
 }
@@ -327,7 +334,7 @@ pub fn cli_with_env(db: &PgPool, args: &[&str], stdin: &str, env: &[(&str, &str)
         .env("APP__DATABASE__URL", format!("{server_url}/{name}"))
         // The example file leaves these blank.
         .env("APP__EMAIL__PASSWORD", "x")
-        .env("APP__AUTH__SECRET_KEY", "x")
+        .env("APP__AUTH__SECRET_KEY", SECRET_KEY)
         .env("APP__AUTH__GOOGLE__CLIENT_ID", "x")
         .env("APP__AUTH__GOOGLE__CLIENT_SECRET", "x")
         .envs(env.iter().copied())

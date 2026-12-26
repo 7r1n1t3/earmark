@@ -50,6 +50,9 @@ const REQUIRED_GOOGLE: &[(&str, &str)] = &[
 /// The Storage Box allows 10 connections; the design uses at most 6 of them.
 const MAX_SFTP_CONNECTIONS: u32 = 6;
 
+/// Shorter than this, `auth.secret_key` could be guessed.
+const MIN_SECRET_KEY_CHARS: usize = 32;
+
 /// No variant holds a setting's value or a line of the file: these errors are
 /// printed at startup, and either could be a secret.
 #[derive(Debug, thiserror::Error)]
@@ -184,6 +187,12 @@ impl Config {
 
         let config: Config = figment.extract().map_err(invalid)?;
 
+        if config.auth.secret_key.trim().chars().count() < MIN_SECRET_KEY_CHARS {
+            return Err(ConfigError::Invalid {
+                key: "auth.secret_key".into(),
+                expected: "at least 32 characters, as `openssl rand -base64 32` makes",
+            });
+        }
         if !(1..=MAX_SFTP_CONNECTIONS).contains(&config.storage.max_connections) {
             return Err(ConfigError::Invalid {
                 key: "storage.max_connections".into(),

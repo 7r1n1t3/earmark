@@ -6,7 +6,8 @@
 //! [`Handler::give_up`] is called before the job is dropped. A job whose process died is picked up again
 //! when its lock has not been renewed for [`LEASE_SECONDS`], so a handler may
 //! run more than once. A new kind of job is a [`Handler`] registered with
-//! [`Jobs::handle`], in [`crate::jobs()`](fn@crate::jobs).
+//! [`Jobs::handle`], in [`crate::jobs()`](fn@crate::jobs) or in a queue with a
+//! worker of its own.
 
 pub mod process_audio;
 pub mod purge;

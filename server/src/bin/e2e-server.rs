@@ -288,7 +288,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let auth = config::Auth {
         invite_expiry_hours: 72,
         reset_expiry_minutes: 30,
-        secret_key: "e2e secret key".to_owned(),
+        secret_key: "e2e tests only: not a real secret".to_owned(),
         google: None,
     };
     let mut state = AppState::new(
@@ -314,6 +314,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let outbox = Outbox::default();
     let jobs = music_library::jobs(&state, Arc::new(outbox.clone()));
     tokio::spawn(async move { jobs.work().await });
+    let deletions = music_library::delete_jobs(&state);
+    tokio::spawn(async move { deletions.work().await });
     let audio = music_library::audio_jobs(&state);
     tokio::spawn(async move { audio.work().await });
 

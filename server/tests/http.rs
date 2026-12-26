@@ -36,7 +36,7 @@ fn app(web_dir: &Path) -> Router {
             &Auth {
                 invite_expiry_hours: 72,
                 reset_expiry_minutes: 30,
-                secret_key: "secret".into(),
+                secret_key: "tests only: not a real secret key".into(),
                 google: None,
             },
             Storage::fs(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap(),
@@ -66,6 +66,32 @@ async fn app_error_is_a_json_code() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert_eq!(&body[..], br#"{"code":"offset_mismatch"}"#);
+}
+
+#[tokio::test]
+async fn only_hashed_assets_are_cached_for_good() {
+    let dir = web_dir("caching");
+    std::fs::create_dir_all(dir.join("_app/immutable")).unwrap();
+    std::fs::write(dir.join("_app/immutable/chunk.js"), "chunk()").unwrap();
+    let cached = async |uri: &str| {
+        let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        let response = app(&dir).oneshot(request).await.unwrap();
+        let header = response.headers().get("cache-control");
+        header.map(|value| value.to_str().unwrap().to_owned())
+    };
+
+    let shell = Some("no-cache".to_owned());
+    for uri in ["/", "/index.html", "/group/1", "/_app/start.js"] {
+        assert_eq!(cached(uri).await, shell, "{uri}");
+    }
+    let forever = "public, max-age=31536000, immutable";
+    assert_eq!(
+        cached("/_app/immutable/chunk.js").await.as_deref(),
+        Some(forever)
+    );
+    // A chunk that is not there yet may be after an upgrade.
+    assert_eq!(cached("/_app/immutable/missing.js").await, shell);
+    assert_eq!(cached("/api/health").await, None);
 }
 
 #[tokio::test]

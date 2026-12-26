@@ -102,6 +102,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     );
     let jobs = music_library::jobs(&state, Arc::new(mailer));
     tokio::spawn(async move { jobs.work().await });
+    let deletions = music_library::delete_jobs(&state);
+    tokio::spawn(async move { deletions.work().await });
     // What a conversion that was cut off left behind.
     let _ = tokio::fs::remove_dir_all(state.uploads.work_dir()).await;
     let audio = music_library::audio_jobs(&state);

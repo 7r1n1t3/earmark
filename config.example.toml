@@ -20,7 +20,8 @@ from = "Music Library <noreply@example.com>"
 [auth]
 invite_expiry_hours = 72
 reset_expiry_minutes = 30
-secret_key = ""           # long and random; encrypts 2FA secrets and queued mail
+secret_key = ""           # at least 32 characters: openssl rand -base64 32
+                          # encrypts 2FA secrets and queued mail
 
 [auth.google]             # leave out to disable Google sign-in
 # In the Google console, allow the redirect URI

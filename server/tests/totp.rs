@@ -215,6 +215,20 @@ async fn a_code_works_once_even_across_sign_ins(db: PgPool) {
 }
 
 #[sqlx::test]
+async fn the_code_that_confirmed_an_enrolment_is_spent(db: PgPool) {
+    let app = TestApp::spawn(db).await;
+    app.user("ann@x.com").await;
+    let client = app.client();
+    app.login(&client, "ann@x.com").await;
+    let body: Value = enroll(&app, &client).await.json().await.unwrap();
+    let code = totp_code(body["secret"].as_str().unwrap(), now());
+    assert_eq!(confirm(&app, &client, &code).await.status(), 200);
+
+    let later = pending(&app, "ann@x.com").await;
+    expect(verify(&app, &later, &code).await, 401, "bad_code").await;
+}
+
+#[sqlx::test]
 async fn a_recovery_code_works_once(db: PgPool) {
     let app = TestApp::spawn(db).await;
     let (_, codes) = enrolled(&app, "ann@x.com").await;

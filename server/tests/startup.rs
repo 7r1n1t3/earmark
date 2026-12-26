@@ -17,7 +17,7 @@ fn server(database_url: &str) -> Child {
         .env("APP__DATABASE__URL", database_url)
         // The example file leaves these blank.
         .env("APP__EMAIL__PASSWORD", "x")
-        .env("APP__AUTH__SECRET_KEY", "x")
+        .env("APP__AUTH__SECRET_KEY", "tests only: not a real secret key")
         .env("APP__AUTH__GOOGLE__CLIENT_ID", "x")
         .env("APP__AUTH__GOOGLE__CLIENT_SECRET", "x")
         .stderr(Stdio::piped())

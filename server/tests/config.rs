@@ -24,7 +24,7 @@ from = "Music Library <noreply@example.com>"
 [auth]
 invite_expiry_hours = 72
 reset_expiry_minutes = 30
-secret_key = "test-secret"
+secret_key = "test-secret-that-is-long-enough-ok"
 
 [storage]
 host = "uXXXXXX.your-storagebox.de"
@@ -117,16 +117,33 @@ fn env_overrides_nested_section() {
 
 #[test]
 fn missing_secret_key_is_named() {
-    let toml = FULL.replace("secret_key = \"test-secret\"", "");
+    let toml = FULL.replace("secret_key = \"test-secret-that-is-long-enough-ok\"", "");
     assert!(err(&toml, &[]).contains("auth.secret_key"));
 }
 
 #[test]
 fn empty_secret_key_counts_as_missing() {
-    let toml = FULL.replace("\"test-secret\"", "\"\"");
+    let toml = FULL.replace("\"test-secret-that-is-long-enough-ok\"", "\"\"");
     let message = err(&toml, &[]);
     assert!(message.contains("missing setting"), "{message}");
     assert!(message.contains("auth.secret_key"), "{message}");
+}
+
+#[test]
+fn a_short_secret_key_is_refused_without_being_shown() {
+    let short = "k".repeat(31);
+    let toml = FULL.replace("test-secret-that-is-long-enough-ok", &short);
+    for message in [
+        err(&toml, &[]),
+        err(FULL, &[("APP__AUTH__SECRET_KEY", &short)]),
+    ] {
+        assert!(message.contains("auth.secret_key"), "{message}");
+        assert!(message.contains("32 characters"), "{message}");
+        assert!(message.contains("openssl rand -base64 32"), "{message}");
+        assert!(!message.contains(&short), "{message}");
+    }
+    let key = "k".repeat(32);
+    ok(FULL, &[("APP__AUTH__SECRET_KEY", &key)]);
 }
 
 #[test]

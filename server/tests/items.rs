@@ -619,7 +619,7 @@ async fn emptying_the_trash_purges_only_what_one_owns(pool: PgPool) {
     assert!(exists(&app.db, "items", bobs).await);
     // The files go once the queue runs.
     assert!(stored(&app, &removed_file));
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
     assert!(!stored(&app, &removed_file));
     assert!(!stored(&app, &deep_file));
     assert!(stored(&app, &kept_file));
@@ -651,7 +651,7 @@ async fn the_purge_takes_what_is_older_than_30_days(pool: PgPool) {
     age(&app.db, "groups", new_group, 29).await;
 
     purge::expired(&app.db).await.unwrap();
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
 
     for (table, id, kept) in [
         ("items", old_item, false),
@@ -671,6 +671,18 @@ async fn the_purge_takes_what_is_older_than_30_days(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn deletions_do_not_hold_up_the_queue_that_sends_mail(pool: PgPool) {
+    let app = TestApp::spawn(pool).await;
+    sqlx::query("INSERT INTO jobs (kind, payload) VALUES ('delete_file', $1)")
+        .bind(json!({ "path": "audio/x/original" }))
+        .execute(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(app.jobs.run_due().await.unwrap(), 0);
+    assert_eq!(app.deletions.run_due().await.unwrap(), 1);
+}
+
+#[sqlx::test]
 async fn an_unreachable_storage_leaves_the_deletion_queued(pool: PgPool) {
     let app = TestApp::spawn_with(pool, |state| {
         state.storage = std::sync::Arc::new(unreachable_sftp());
@@ -681,7 +693,7 @@ async fn an_unreachable_storage_leaves_the_deletion_queued(pool: PgPool) {
         .execute(&app.db)
         .await
         .unwrap();
-    app.jobs.run_due().await.unwrap();
+    app.deletions.run_due().await.unwrap();
     let (attempts, failed): (i32, String) = sqlx::query_as("SELECT attempts, error FROM jobs")
         .fetch_one(&app.db)
         .await

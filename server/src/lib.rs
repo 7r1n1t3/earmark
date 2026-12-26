@@ -17,7 +17,10 @@ use std::{path::Path, sync::Arc};
 use axum::{
     Router,
     extract::{Request, State},
-    http::{Method, StatusCode, header::ORIGIN},
+    http::{
+        HeaderValue, Method, StatusCode,
+        header::{CACHE_CONTROL, ORIGIN},
+    },
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, delete, get, patch, post, put},
@@ -127,17 +130,39 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
     let assets = ServeDir::new(web_dir.join("_app"));
     let spa = ServeDir::new(web_dir).fallback(ServeFile::new(web_dir.join("index.html")));
 
+    let files = Router::new()
+        .nest_service("/_app", assets)
+        .fallback_service(spa)
+        .layer(middleware::from_fn(cache_files));
+
     Router::new()
         .nest("/api", api)
         // `nest` does not route "/api/" to the nested fallback.
         .route("/api/", any(not_found))
-        .nest_service("/_app", assets)
-        .fallback_service(spa)
+        .fallback_service(files)
         .with_state(state)
 }
 
-/// The queue with every kind of job but the conversions of [`audio_jobs`]. Mail
-/// goes through `mailer`.
+/// A hashed asset never changes. Everything else of the web app is asked about
+/// each time, so that no browser keeps the old app after an upgrade.
+async fn cache_files(request: Request, next: Next) -> Response {
+    let hashed = request.uri().path().starts_with("/_app/immutable/");
+    let mut response = next.run(request).await;
+    let status = response.status();
+    let found = status.is_success() || status == StatusCode::NOT_MODIFIED;
+    let value = if hashed && found {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static(value));
+    response
+}
+
+/// The queue with every kind of job but those of [`delete_jobs`] and
+/// [`audio_jobs`]. Mail goes through `mailer`.
 pub fn jobs(state: &AppState, mailer: Arc<dyn Mailer>) -> Jobs {
     let deliver = mail::Deliver {
         mailer,
@@ -145,8 +170,13 @@ pub fn jobs(state: &AppState, mailer: Arc<dyn Mailer>) -> Jobs {
     };
     Jobs::new(state.db.clone())
         .handle(mail::JOB, deliver)
-        .handle(purge::JOB, purge::DeleteFile(state.storage.clone()))
         .handle(invite::RESET_JOB, invite::ResetMail(state.clone()))
+}
+
+/// The queue of stored files to remove. It has a worker of its own, so that
+/// mail does not wait for a storage that hangs.
+pub fn delete_jobs(state: &AppState) -> Jobs {
+    Jobs::new(state.db.clone()).handle(purge::JOB, purge::DeleteFile(state.storage.clone()))
 }
 
 /// The queue of conversions. It has a worker of its own, so that one file is

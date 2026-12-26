@@ -11,7 +11,7 @@
 use std::{
     collections::HashSet,
     fs::File,
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -307,7 +307,7 @@ struct Audio {
 }
 
 /// MP3, FLAC or WAV, if the start of the content parses as one of them.
-fn identify(file: &mut File) -> Option<Audio> {
+fn parse(file: &mut (impl Read + io::Seek)) -> Option<Audio> {
     let probe = Probe::new(io::BufReader::new(&mut *file));
     let found = probe.guess_file_type().ok()?.file_type()?;
     io::Seek::rewind(file).ok()?;
@@ -333,11 +333,44 @@ fn identify(file: &mut File) -> Option<Audio> {
     Some(Audio { kind, mime })
 }
 
+/// Notes a failed read, which the parser does not tell from bad content.
+struct Watched<R> {
+    file: R,
+    failed: Option<io::ErrorKind>,
+}
+
+impl<R: Read> Read for Watched<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.file.read(buffer);
+        if let Err(e) = &read
+            && e.kind() != io::ErrorKind::Interrupted
+        {
+            self.failed = Some(e.kind());
+        }
+        read
+    }
+}
+
+impl<R: io::Seek> io::Seek for Watched<R> {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+/// What [`parse`] finds, or the error that kept it from reading the file.
+fn identify(file: impl Read + io::Seek) -> io::Result<Option<Audio>> {
+    let mut file = Watched { file, failed: None };
+    match (parse(&mut file), file.failed) {
+        (None, Some(error)) => Err(error.into()),
+        (found, _) => Ok(found),
+    }
+}
+
 /// What the file is, and the SHA-256 of it.
 async fn inspect(path: PathBuf) -> Result<Option<(Audio, Vec<u8>)>, AppError> {
     let read = task::spawn_blocking(move || -> io::Result<_> {
         let mut file = File::open(path)?;
-        let Some(audio) = identify(&mut file) else {
+        let Some(audio) = identify(&mut file)? else {
             return Ok(None);
         };
         io::Seek::rewind(&mut file)?;
@@ -516,7 +549,9 @@ fn artist_and_title(filename: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::artist_and_title;
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+
+    use super::{artist_and_title, identify};
 
     #[test]
     fn artist_and_title_come_from_the_file_name() {
@@ -535,6 +570,30 @@ mod tests {
                 (artist.to_owned(), title.to_owned()),
                 "{name}"
             );
+        }
+    }
+
+    /// A file on a disk that has gone bad.
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("disk"))
+        }
+    }
+
+    impl Seek for Broken {
+        fn seek(&mut self, _: SeekFrom) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_read_error_is_not_mistaken_for_content_that_is_not_audio() {
+        assert!(identify(Broken).is_err());
+        for content in [&b"not audio"[..], b"", b"fLaC", b"RIFF\x24\0\0\0WAVEfmt "] {
+            let found = identify(Cursor::new(content)).expect("nothing failed to be read");
+            assert!(found.is_none(), "{content:?}");
         }
     }
 }
