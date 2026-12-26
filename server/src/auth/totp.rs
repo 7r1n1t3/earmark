@@ -336,13 +336,17 @@ pub struct RecoveryCodes {
     recovery_codes: Vec<String>,
 }
 
+/// Also for a signed-in user, who may have signed in with Google and have none.
 pub async fn enroll(
     State(state): State<AppState>,
     auth: AuthSession,
 ) -> Result<Json<Enrolment>, AppError> {
-    let user = pending_user(&auth.session, &state.db)
-        .await?
-        .ok_or(NOT_SIGNED_IN)?;
+    let user = match &auth.user {
+        Some(user) => user.clone(),
+        None => pending_user(&auth.session, &state.db)
+            .await?
+            .ok_or(NOT_SIGNED_IN)?,
+    };
     Ok(Json(start_enrolment(&state, &user).await?))
 }
 
@@ -351,6 +355,10 @@ pub async fn confirm(
     mut auth: AuthSession,
     ApiJson(body): ApiJson<Code>,
 ) -> Result<Json<RecoveryCodes>, AppError> {
+    if let Some(user) = &auth.user {
+        let recovery_codes = confirm_enrolment(&state, user, &body.code).await?;
+        return Ok(Json(RecoveryCodes { recovery_codes }));
+    }
     let attempt = PendingAttempt::start(&state, &auth).await?;
     let result = confirm_enrolment(&state, &attempt.user, &body.code).await;
     let recovery_codes = attempt.finish(&state, &auth, result).await?;

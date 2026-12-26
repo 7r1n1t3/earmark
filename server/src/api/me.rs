@@ -2,9 +2,10 @@
 
 use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
+use sqlx::{PgPool, types::Uuid};
 
 use crate::{
-    auth::{self, AuthSession, AuthUser, User, password},
+    auth::{self, AuthSession, AuthUser, password, totp},
     error::{ApiJson, AppError},
     i18n::Locale,
     state::AppState,
@@ -19,21 +20,28 @@ pub(crate) fn is_valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, sqlx::FromRow)]
 pub struct Me {
     name: String,
     locale: String,
     stream_format: String,
+    totp_on_google: bool,
+    google_linked: bool,
+    has_password: bool,
+    is_admin: bool,
 }
 
-impl From<User> for Me {
-    fn from(user: User) -> Me {
-        Me {
-            name: user.name,
-            locale: user.locale,
-            stream_format: user.stream_format,
-        }
-    }
+async fn load(db: &PgPool, user: Uuid) -> Result<Me, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT name, locale, stream_format, totp_on_google, is_admin,
+                password_hash IS NOT NULL AS has_password,
+                EXISTS (SELECT 1 FROM oauth_identities
+                        WHERE user_id = users.id AND provider = 'google') AS google_linked
+         FROM users WHERE id = $1",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await
 }
 
 /// Only the settings that are present change.
@@ -42,10 +50,15 @@ pub struct Changes {
     name: Option<String>,
     locale: Option<String>,
     stream_format: Option<String>,
+    /// Ask for a code after signing in with Google too.
+    totp_on_google: Option<bool>,
 }
 
-pub async fn get(AuthUser(user): AuthUser) -> Json<Me> {
-    Json(user.into())
+pub async fn get(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+) -> Result<Json<Me>, AppError> {
+    Ok(Json(load(&state.db, user.id).await?))
 }
 
 pub async fn patch(
@@ -69,23 +82,25 @@ pub async fn patch(
         return invalid("invalid_stream_format");
     }
 
-    let me = sqlx::query_as::<_, (String, String, String)>(
+    // Asking for a code that cannot be given would lock the user out.
+    if changes.totp_on_google == Some(true) && !totp::is_enrolled(&state.db, user.id).await? {
+        return invalid("totp_not_enrolled");
+    }
+
+    sqlx::query(
         "UPDATE users SET name = coalesce($2, name), locale = coalesce($3, locale),
-                stream_format = coalesce($4, stream_format)
-         WHERE id = $1
-         RETURNING name, locale, stream_format",
+                stream_format = coalesce($4, stream_format),
+                totp_on_google = coalesce($5, totp_on_google)
+         WHERE id = $1",
     )
     .bind(user.id)
     .bind(name)
     .bind(changes.locale)
     .bind(changes.stream_format)
-    .fetch_one(&state.db)
+    .bind(changes.totp_on_google)
+    .execute(&state.db)
     .await?;
-    Ok(Json(Me {
-        name: me.0,
-        locale: me.1,
-        stream_format: me.2,
-    }))
+    Ok(Json(load(&state.db, user.id).await?))
 }
 
 #[derive(Deserialize)]

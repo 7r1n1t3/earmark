@@ -23,6 +23,8 @@ reset_expiry_minutes = 30
 secret_key = ""           # long and random; encrypts 2FA secrets and queued mail
 
 [auth.google]             # leave out to disable Google sign-in
+# In the Google console, allow the redirect URI
+# <server.public_url>/api/auth/google/callback
 client_id = ""
 client_secret = ""
 

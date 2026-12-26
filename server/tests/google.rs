@@ -1,0 +1,610 @@
+//! Google sign-in against a stand-in for Google on a loopback port.
+
+mod common;
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use axum::{
+    Form, Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    routing::{get, post},
+};
+use common::{PASSWORD, TestApp, now, totp_code};
+use data_encoding::{BASE64, BASE64URL_NOPAD};
+use music_library::{
+    auth::google::{Endpoints, Google},
+    config,
+};
+use reqwest::{Client, Response, Url};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use tokio::net::TcpListener;
+
+const CLIENT_ID: &str = "test-client-id";
+const CLIENT_SECRET: &str = "test-client-secret";
+
+/// What the stand-in expects for one code, and what it says about the person.
+struct Grant {
+    challenge: String,
+    redirect_uri: String,
+    profile: Value,
+}
+
+#[derive(Default)]
+struct Grants {
+    codes: HashMap<String, Grant>,
+    tokens: HashMap<String, Value>,
+    issued: u32,
+}
+
+#[derive(Clone, Default)]
+struct Fake(Arc<Mutex<Grants>>);
+
+impl Fake {
+    /// The person behind `profile` consents at `url`, the address the app sent
+    /// them to. Returns the code the provider would redirect back with.
+    fn consent(&self, url: &Url, profile: Value) -> String {
+        let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(query["response_type"], "code");
+        assert_eq!(query["client_id"], CLIENT_ID);
+        assert_eq!(query["code_challenge_method"], "S256");
+        let scopes: Vec<&str> = query["scope"].split(' ').collect();
+        assert_eq!(scopes, ["openid", "email", "profile"]);
+        assert!(!url.as_str().contains(CLIENT_SECRET));
+        let mut grants = self.0.lock().unwrap();
+        grants.issued += 1;
+        let code = format!("code-{}", grants.issued);
+        let grant = Grant {
+            challenge: query["code_challenge"].clone(),
+            redirect_uri: query["redirect_uri"].clone(),
+            profile,
+        };
+        grants.codes.insert(code.clone(), grant);
+        code
+    }
+
+    async fn serve(&self) -> Endpoints {
+        let router = Router::new()
+            .route("/token", post(token))
+            .route("/userinfo", get(userinfo))
+            .with_state(self.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Endpoints {
+            auth_url: format!("{base}/auth"),
+            token_url: format!("{base}/token"),
+            userinfo_url: format!("{base}/userinfo"),
+        }
+    }
+}
+
+async fn token(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Result<Json<Value>, StatusCode> {
+    let basic = BASE64.encode(format!("{CLIENT_ID}:{CLIENT_SECRET}").as_bytes());
+    if headers[AUTHORIZATION] != format!("Basic {basic}") {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(form["grant_type"], "authorization_code");
+    let mut grants = fake.0.lock().unwrap();
+    let grant = grants
+        .codes
+        .remove(&form["code"])
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let challenge = BASE64URL_NOPAD.encode(&Sha256::digest(&form["code_verifier"]));
+    if challenge != grant.challenge || form["redirect_uri"] != grant.redirect_uri {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let token = format!("token-for-{}", form["code"]);
+    grants.tokens.insert(token.clone(), grant.profile);
+    Ok(Json(
+        json!({ "access_token": token, "token_type": "Bearer" }),
+    ))
+}
+
+async fn userinfo(State(fake): State<Fake>, headers: HeaderMap) -> Result<Json<Value>, StatusCode> {
+    let token = headers[AUTHORIZATION].to_str().unwrap();
+    let token = token.strip_prefix("Bearer ").unwrap();
+    let profile = fake.0.lock().unwrap().tokens.get(token).cloned();
+    profile.map(Json).ok_or(StatusCode::UNAUTHORIZED)
+}
+
+fn profile(sub: &str, email: &str) -> Value {
+    json!({ "sub": sub, "email": email, "email_verified": true, "name": "Ann Example" })
+}
+
+async fn spawn(db: PgPool) -> (TestApp, Fake) {
+    let fake = Fake::default();
+    let endpoints = fake.serve().await;
+    let app = TestApp::spawn_with(db, |state| {
+        let client = config::Google {
+            client_id: CLIENT_ID.to_owned(),
+            client_secret: CLIENT_SECRET.to_owned(),
+        };
+        let google = Google::new(&client, &state.public_url, endpoints);
+        state.google = Some(Arc::new(google));
+    })
+    .await;
+    (app, fake)
+}
+
+async fn invite(app: &TestApp, email: &str, token: &str) {
+    sqlx::query(
+        "INSERT INTO invites (email, hash, locale, expires_at)
+         VALUES ($1::citext, $2, 'de', now() + interval '1 hour')",
+    )
+    .bind(email)
+    .bind(Sha256::digest(token).to_vec())
+    .execute(&app.db)
+    .await
+    .unwrap();
+}
+
+fn location(response: &Response) -> String {
+    assert_eq!(response.status(), 303);
+    response.headers()["location"].to_str().unwrap().to_owned()
+}
+
+async fn get_path(app: &TestApp, client: &Client, path: &str) -> Response {
+    client.get(app.url(path)).send().await.unwrap()
+}
+
+/// Where the app sends a browser that starts signing in.
+async fn start(app: &TestApp, client: &Client, invite: Option<&str>) -> Url {
+    let query = invite.map_or(String::new(), |token| format!("?invite={token}"));
+    let path = format!("/api/auth/google/start{query}");
+    let response = get_path(app, client, &path).await;
+    Url::parse(&location(&response)).unwrap()
+}
+
+fn state_of(url: &Url) -> String {
+    let state = url.query_pairs().find(|(key, _)| key == "state");
+    state.unwrap().1.into_owned()
+}
+
+/// Comes back from the provider, and returns where the app leads.
+async fn callback(app: &TestApp, client: &Client, code: &str, state: &str) -> String {
+    let path = format!("/api/auth/google/callback?code={code}&state={state}");
+    location(&get_path(app, client, &path).await)
+}
+
+/// The whole way there and back.
+async fn sign_in(
+    app: &TestApp,
+    fake: &Fake,
+    client: &Client,
+    invite: Option<&str>,
+    profile: Value,
+) -> String {
+    let url = start(app, client, invite).await;
+    let code = fake.consent(&url, profile);
+    callback(app, client, &code, &state_of(&url)).await
+}
+
+/// A browser signed in to a new account that only Google can sign in to.
+async fn google_user(app: &TestApp, fake: &Fake, email: &str, sub: &str) -> Client {
+    let token = format!("invite-{sub}");
+    invite(app, email, &token).await;
+    let client = app.client();
+    let to = sign_in(app, fake, &client, Some(&token), profile(sub, email)).await;
+    assert_eq!(to, "/");
+    client
+}
+
+async fn link_url(app: &TestApp, client: &Client) -> Url {
+    let response = app.post(client, "/api/me/google/link", json!({})).await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    Url::parse(body["url"].as_str().unwrap()).unwrap()
+}
+
+async fn link(app: &TestApp, fake: &Fake, client: &Client, profile: Value) -> String {
+    let url = link_url(app, client).await;
+    let code = fake.consent(&url, profile);
+    callback(app, client, &code, &state_of(&url)).await
+}
+
+async fn unlink(app: &TestApp, client: &Client) -> Response {
+    let url = app.url("/api/me/google");
+    client.delete(url).send().await.unwrap()
+}
+
+async fn set_totp_on_google(app: &TestApp, client: &Client, on: bool) -> Response {
+    let url = app.url("/api/me");
+    let body = json!({ "totp_on_google": on });
+    client.patch(url).json(&body).send().await.unwrap()
+}
+
+async fn me(app: &TestApp, client: &Client) -> Value {
+    let response = get_path(app, client, "/api/me").await;
+    assert_eq!(response.status(), 200);
+    response.json().await.unwrap()
+}
+
+async fn signed_in(app: &TestApp, client: &Client) -> bool {
+    get_path(app, client, "/api/me").await.status() == 200
+}
+
+async fn expect(response: Response, status: u16, code: &str) {
+    assert_eq!(response.status(), status);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({ "code": code })
+    );
+}
+
+async fn count(app: &TestApp, table: &str) -> i64 {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn an_uninvited_google_user_is_refused(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = app.client();
+    let to = sign_in(&app, &fake, &client, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/login?error=invite_required");
+    let to = sign_in(
+        &app,
+        &fake,
+        &client,
+        Some("made-up"),
+        profile("1", "a@x.com"),
+    )
+    .await;
+    assert_eq!(to, "/login?error=invite_invalid");
+    assert!(!signed_in(&app, &client).await);
+    assert_eq!(count(&app, "users").await, 0);
+}
+
+#[sqlx::test]
+async fn sign_up_needs_a_verified_address_that_matches_the_invite(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    invite(&app, "Ann@x.com", "tok").await;
+    let client = app.client();
+    let mut unsaid = profile("1", "ann@x.com");
+    unsaid.as_object_mut().unwrap().remove("email_verified");
+    let mut unverified = profile("1", "ann@x.com");
+    unverified["email_verified"] = json!(false);
+    for person in [unsaid, unverified] {
+        let to = sign_in(&app, &fake, &client, Some("tok"), person).await;
+        assert_eq!(to, "/login?error=email_not_verified");
+    }
+    let other = profile("1", "eve@x.com");
+    let to = sign_in(&app, &fake, &client, Some("tok"), other).await;
+    assert_eq!(to, "/login?error=email_mismatch");
+    assert_eq!(count(&app, "users").await, 0);
+
+    // None of that used the invitation up.
+    let ann = profile("1", "ann@x.com");
+    let to = sign_in(&app, &fake, &client, Some("tok"), ann).await;
+    assert_eq!(to, "/");
+    assert_eq!(
+        me(&app, &client).await,
+        json!({
+            "name": "Ann Example", "locale": "de", "stream_format": "mp3",
+            "totp_on_google": false, "google_linked": true,
+            "has_password": false, "is_admin": false,
+        })
+    );
+    let email: String = sqlx::query_scalar("SELECT email::text FROM users")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(email, "Ann@x.com", "the invitation's spelling");
+
+    // It works once.
+    let second = app.client();
+    let to = sign_in(&app, &fake, &second, Some("tok"), profile("2", "ann@x.com")).await;
+    assert_eq!(to, "/login?error=invite_invalid");
+    assert_eq!(count(&app, "users").await, 1);
+}
+
+#[sqlx::test]
+async fn the_session_does_not_hold_the_invitation_token(db: PgPool) {
+    let (app, _) = spawn(db).await;
+    let token = "an-invitation-token";
+    start(&app, &app.client(), Some(token)).await;
+    let stored: Vec<u8> = sqlx::query_scalar("SELECT data FROM tower_sessions.session")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let readable = |text: &str| stored.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(readable("google_flow"));
+    assert!(!readable(token));
+}
+
+#[sqlx::test]
+async fn an_unusable_google_name_gives_way_to_the_address(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    invite(&app, "bo@x.com", "tok").await;
+    let client = app.client();
+    let nameless = json!({ "sub": "1", "email": "bo@x.com", "email_verified": true });
+    let to = sign_in(&app, &fake, &client, Some("tok"), nameless).await;
+    assert_eq!(to, "/");
+    assert_eq!(me(&app, &client).await["name"], "bo");
+}
+
+#[sqlx::test]
+async fn an_account_with_the_same_address_is_not_linked_by_itself(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    app.user("ann@x.com").await;
+    let client = app.client();
+    let to = sign_in(&app, &fake, &client, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/login?error=invite_required");
+
+    // Nor through an invitation that outlived the registration.
+    invite(&app, "ann@x.com", "tok").await;
+    let ann = profile("1", "ann@x.com");
+    let to = sign_in(&app, &fake, &client, Some("tok"), ann).await;
+    assert_eq!(to, "/login?error=already_registered");
+    assert!(!signed_in(&app, &client).await);
+    assert_eq!(count(&app, "oauth_identities").await, 0);
+}
+
+#[sqlx::test]
+async fn state_is_checked_and_good_once(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    google_user(&app, &fake, "ann@x.com", "1").await;
+    let ann = || profile("1", "ann@x.com");
+    let refused = "/login?error=oauth_state";
+    let client = app.client();
+
+    // Without having started.
+    assert_eq!(callback(&app, &client, "code", "state").await, refused);
+
+    let url = start(&app, &client, None).await;
+    let code = fake.consent(&url, ann());
+    assert_eq!(callback(&app, &client, &code, "wrong").await, refused);
+    assert!(!signed_in(&app, &client).await);
+    // The attempt used the state up.
+    let state = state_of(&url);
+    assert_eq!(callback(&app, &client, &code, &state).await, refused);
+
+    // Another browser's state is no good here.
+    let url = start(&app, &app.client(), None).await;
+    let code = fake.consent(&url, ann());
+    start(&app, &client, None).await;
+    let state = state_of(&url);
+    assert_eq!(callback(&app, &client, &code, &state).await, refused);
+
+    let url = start(&app, &client, None).await;
+    let code = fake.consent(&url, ann());
+    let state = state_of(&url);
+    assert_eq!(callback(&app, &client, &code, &state).await, "/");
+    let code = fake.consent(&url, ann());
+    assert_eq!(callback(&app, &client, &code, &state).await, refused);
+}
+
+#[sqlx::test]
+async fn a_refusal_or_failure_at_the_provider_signs_nobody_in(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    google_user(&app, &fake, "ann@x.com", "1").await;
+    let client = app.client();
+
+    let state = state_of(&start(&app, &client, None).await);
+    let path = format!("/api/auth/google/callback?error=access_denied&state={state}");
+    let response = get_path(&app, &client, &path).await;
+    assert_eq!(location(&response), "/login?error=google_denied");
+
+    let state = state_of(&start(&app, &client, None).await);
+    let to = callback(&app, &client, "no-such-code", &state).await;
+    assert_eq!(to, "/login?error=google_failed");
+    assert!(!signed_in(&app, &client).await);
+}
+
+#[sqlx::test]
+async fn a_google_user_is_asked_for_a_code_only_after_turning_it_on(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+    let again = app.client();
+    let to = sign_in(&app, &fake, &again, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/");
+    assert!(signed_in(&app, &again).await);
+
+    // Not without an authenticator.
+    let response = set_totp_on_google(&app, &client, true).await;
+    expect(response, 400, "totp_not_enrolled").await;
+    assert_eq!(me(&app, &client).await["totp_on_google"], false);
+
+    // A signed-in user enrols one.
+    let (secret, recovery) = app.enrol(&client).await;
+    assert_eq!(recovery.len(), 10);
+    assert!(signed_in(&app, &client).await);
+    let response = app.post(&client, "/api/auth/totp/enroll", json!({})).await;
+    expect(response, 409, "totp_already_enrolled").await;
+    // Having one changes nothing until it is turned on.
+    let to = sign_in(&app, &fake, &again, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/");
+
+    let response = set_totp_on_google(&app, &client, true).await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(me(&app, &client).await["totp_on_google"], true);
+
+    let asked = app.client();
+    let to = sign_in(&app, &fake, &asked, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/totp");
+    assert!(!signed_in(&app, &asked).await);
+    // The pending login cannot replace the authenticator.
+    let response = app.post(&asked, "/api/auth/totp/enroll", json!({})).await;
+    expect(response, 409, "totp_already_enrolled").await;
+    let body = json!({ "code": totp_code(&secret, now() + 30) });
+    let response = app.post(&asked, "/api/auth/totp/verify", body).await;
+    assert_eq!(response.status(), 204);
+    assert!(signed_in(&app, &asked).await);
+
+    let response = set_totp_on_google(&app, &client, false).await;
+    assert_eq!(response.status(), 200);
+    let to = sign_in(&app, &fake, &again, None, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/");
+}
+
+#[sqlx::test]
+async fn enrolment_needs_someone(db: PgPool) {
+    let (app, _) = spawn(db).await;
+    let client = app.client();
+    start(&app, &client, None).await;
+    let response = app.post(&client, "/api/auth/totp/enroll", json!({})).await;
+    expect(response, 401, "not_signed_in").await;
+    let body = json!({ "code": "000000" });
+    let response = app.post(&client, "/api/auth/totp/confirm", body).await;
+    expect(response, 401, "not_signed_in").await;
+}
+
+#[sqlx::test]
+async fn an_account_links_google_from_its_settings(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = app.member("ann@x.com").await;
+    let body = me(&app, &client).await;
+    assert_eq!(body["google_linked"], false);
+    assert_eq!(body["has_password"], true);
+
+    // The address need not be the account's.
+    let other = profile("7", "ann@gmail.example");
+    let to = link(&app, &fake, &client, other.clone()).await;
+    assert_eq!(to, "/settings");
+    assert_eq!(me(&app, &client).await["google_linked"], true);
+    // Again is no error.
+    let to = link(&app, &fake, &client, other.clone()).await;
+    assert_eq!(to, "/settings");
+    // One Google account at a time.
+    let to = link(&app, &fake, &client, profile("8", "a@x.com")).await;
+    assert_eq!(to, "/settings?error=google_already_linked");
+    assert_eq!(count(&app, "oauth_identities").await, 1);
+
+    let google = app.client();
+    let to = sign_in(&app, &fake, &google, None, other.clone()).await;
+    assert_eq!(to, "/");
+    assert_eq!(me(&app, &google).await["name"], "ann");
+
+    assert_eq!(unlink(&app, &client).await.status(), 204);
+    assert_eq!(me(&app, &client).await["google_linked"], false);
+    let to = sign_in(&app, &fake, &app.client(), None, other).await;
+    assert_eq!(to, "/login?error=invite_required");
+}
+
+#[sqlx::test]
+async fn a_google_account_belongs_to_one_user(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    google_user(&app, &fake, "ann@x.com", "1").await;
+    let bob = app.member("bob@x.com").await;
+    let to = link(&app, &fake, &bob, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/settings?error=google_in_use");
+    assert_eq!(me(&app, &bob).await["google_linked"], false);
+
+    // Nor can it sign up a second account: the invitation is not used.
+    invite(&app, "cat@x.com", "tok").await;
+    let client = app.client();
+    let taken = profile("1", "cat@x.com");
+    let to = sign_in(&app, &fake, &client, Some("tok"), taken).await;
+    // It signs in the account it already has.
+    assert_eq!(to, "/");
+    assert_eq!(me(&app, &client).await["name"], "Ann Example");
+    assert_eq!(count(&app, "users").await, 2);
+    let unused: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM invites WHERE email = 'cat@x.com' AND used_at IS NULL",
+    )
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(unused, 1);
+}
+
+#[sqlx::test]
+async fn linking_is_bound_to_the_session_that_started_it(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = app.member("ann@x.com").await;
+
+    // Signed out in between.
+    let url = link_url(&app, &client).await;
+    let code = fake.consent(&url, profile("7", "a@x.com"));
+    app.post(&client, "/api/auth/logout", json!({})).await;
+    let to = callback(&app, &client, &code, &state_of(&url)).await;
+    assert_eq!(to, "/login?error=oauth_state");
+
+    // The account's sessions were ended in between.
+    let client = app.member("bob@x.com").await;
+    let url = link_url(&app, &client).await;
+    let code = fake.consent(&url, profile("8", "b@x.com"));
+    sqlx::query("UPDATE users SET session_key = uuid_send(gen_random_uuid())")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let to = callback(&app, &client, &code, &state_of(&url)).await;
+    assert!(to.ends_with("?error=oauth_state"), "{to}");
+    assert_eq!(count(&app, "oauth_identities").await, 0);
+
+    // Only a signed-in user can begin, and only from the app's own pages.
+    let anonymous = app.client();
+    let response = app.post(&anonymous, "/api/me/google/link", json!({})).await;
+    expect(response, 401, "not_signed_in").await;
+    expect(unlink(&app, &anonymous).await, 401, "not_signed_in").await;
+    let client = app.member("cat@x.com").await;
+    let response = client
+        .post(app.url("/api/me/google/link"))
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    expect(response, 403, "bad_origin").await;
+}
+
+#[sqlx::test]
+async fn google_cannot_be_unlinked_without_a_password(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+    expect(unlink(&app, &client).await, 400, "no_password").await;
+    assert_eq!(me(&app, &client).await["google_linked"], true);
+    // Nor can the password be tried for this account.
+    let body = json!({ "email": "ann@x.com", "password": PASSWORD });
+    let response = app.post(&app.client(), "/api/auth/login", body).await;
+    expect(response, 401, "bad_credentials").await;
+}
+
+#[sqlx::test]
+async fn the_providers_are_listed(db: PgPool) {
+    let (app, _) = spawn(db).await;
+    let response = get_path(&app, &app.client(), "/api/auth/providers").await;
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body, json!({ "google": true }));
+}
+
+#[sqlx::test]
+async fn without_google_configured_the_routes_do_not_exist(db: PgPool) {
+    let app = TestApp::spawn(db).await;
+    let client = app.member("ann@x.com").await;
+    let response = get_path(&app, &client, "/api/auth/providers").await;
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body, json!({ "google": false }));
+
+    for path in ["/api/auth/google/start", "/api/auth/google/callback"] {
+        expect(get_path(&app, &client, path).await, 404, "not_found").await;
+    }
+    let response = app.post(&client, "/api/me/google/link", json!({})).await;
+    expect(response, 404, "not_found").await;
+    expect(unlink(&app, &client).await, 404, "not_found").await;
+}
+
+#[test]
+fn the_default_endpoints_are_googles() {
+    let endpoints = Endpoints::default();
+    assert_eq!(
+        endpoints.auth_url,
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    );
+    assert_eq!(endpoints.token_url, "https://oauth2.googleapis.com/token");
+    assert_eq!(
+        endpoints.userinfo_url,
+        "https://openidconnect.googleapis.com/v1/userinfo"
+    );
+}

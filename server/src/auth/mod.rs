@@ -1,6 +1,7 @@
 //! Who is signed in. A password is only the first factor: until the second one
 //! is given the session holds a *pending* login, which signs nobody in.
 
+pub mod google;
 pub mod invite;
 pub mod password;
 pub mod totp;

@@ -27,7 +27,7 @@ use crate::{
 /// The job kind that looks an address up and mails it a reset link.
 pub(crate) const RESET_JOB: &str = "reset_request";
 
-const INVITE_INVALID: AppError = AppError(StatusCode::BAD_REQUEST, "invite_invalid");
+pub(crate) const INVITE_INVALID: AppError = AppError(StatusCode::BAD_REQUEST, "invite_invalid");
 const RESET_INVALID: AppError = AppError(StatusCode::BAD_REQUEST, "reset_invalid");
 const ALREADY_REGISTERED: AppError = AppError(StatusCode::CONFLICT, "already_registered");
 const TOO_SHORT: AppError = AppError(StatusCode::BAD_REQUEST, "password_too_short");

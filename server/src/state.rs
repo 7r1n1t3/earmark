@@ -5,7 +5,12 @@ use std::{sync::Arc, time::Duration};
 use sqlx::PgPool;
 use tower_sessions_sqlx_store::PostgresStore;
 
-use crate::{config, limit::RateLimiter, seal::Sealer};
+use crate::{
+    auth::google::{Endpoints, Google},
+    config,
+    limit::RateLimiter,
+    seal::Sealer,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -18,16 +23,24 @@ pub struct AppState {
     pub reset_expiry_minutes: u32,
     pub limits: Arc<Limits>,
     pub sealer: Arc<Sealer>,
+    /// Absent without `[auth.google]`. Replace it to use another provider.
+    pub google: Option<Arc<Google>>,
 }
 
 impl AppState {
     /// Panics if `public_url` has no origin, which `Config::load` rules out.
     pub fn new(db: PgPool, public_url: String, auth: &config::Auth) -> AppState {
         let origin = config::origin(&public_url).expect("an http or https public URL");
+        let public_url = public_url.trim_end_matches('/');
+        let google = auth.google.as_ref().map(|client| {
+            let google = Google::new(client, public_url, Endpoints::default());
+            Arc::new(google)
+        });
         AppState {
             db,
+            google,
             origin: origin.into(),
-            public_url: public_url.trim_end_matches('/').into(),
+            public_url: public_url.into(),
             invite_expiry_hours: auth.invite_expiry_hours,
             reset_expiry_minutes: auth.reset_expiry_minutes,
             limits: Arc::default(),

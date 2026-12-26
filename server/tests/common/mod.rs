@@ -25,6 +25,7 @@ use music_library::{
 use reqwest::{
     Client, Response,
     header::{HeaderMap, HeaderValue, ORIGIN},
+    redirect::Policy,
 };
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Uuid};
@@ -81,13 +82,19 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn spawn(pool: PgPool) -> TestApp {
+        TestApp::spawn_with(pool, |_| {}).await
+    }
+
+    /// As [`spawn`](Self::spawn), with the state changed before it is served.
+    pub async fn spawn_with(pool: PgPool, change: impl FnOnce(&mut AppState)) -> TestApp {
         state::migrate(&pool).await.expect("migrations");
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         // No test of the harness reads the web app, so the directory may be empty.
         let web_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("web");
         // The server's public URL is the loopback address it listens on.
-        let state = AppState::new(pool.clone(), base_url.clone(), &auth_config());
+        let mut state = AppState::new(pool.clone(), base_url.clone(), &auth_config());
+        change(&mut state);
         let outbox = Arc::new(Outbox::default());
         let jobs = music_library::jobs(&state, outbox.clone());
         let router = app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>();
@@ -110,12 +117,14 @@ impl TestApp {
     /// A new browser: its own cookie jar, and the app's `Origin` on each request
     /// that does not set another. `Secure` cookies come back over plain HTTP
     /// because the address is loopback, which the jar treats as secure.
+    /// Redirects are left to the test.
     pub fn client(&self) -> Client {
         let mut headers = HeaderMap::new();
         headers.insert(ORIGIN, HeaderValue::from_str(&self.base_url).unwrap());
         Client::builder()
             .cookie_store(true)
             .default_headers(headers)
+            .redirect(Policy::none())
             .build()
             .unwrap()
     }

@@ -260,11 +260,18 @@ async fn me_is_read_and_changed(db: PgPool) {
     let app = TestApp::spawn(db).await;
     let ann = user(&app.db, "ann@x.com").await;
     let cookie = session_cookie(&app.db, ann).await;
-    let before = json!({ "name": "Ann", "locale": "en", "stream_format": "mp3" });
+    let settings = |name: &str, locale: &str, stream_format: &str| {
+        json!({
+            "name": name, "locale": locale, "stream_format": stream_format,
+            "totp_on_google": false, "google_linked": false,
+            "has_password": true, "is_admin": false,
+        })
+    };
+    let before = settings("Ann", "en", "mp3");
     expect(me(&app, &cookie).await, 200, before).await;
 
     let change = json!({ "name": " Änn ", "locale": "de", "stream_format": "original" });
-    let after = json!({ "name": "Änn", "locale": "de", "stream_format": "original" });
+    let after = settings("Änn", "de", "original");
     expect(patch_me(&app, &cookie, change).await, 200, after.clone()).await;
     expect(patch_me(&app, &cookie, json!({})).await, 200, after.clone()).await;
 

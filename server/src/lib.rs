@@ -17,7 +17,7 @@ use axum::{
     http::{Method, StatusCode, header::ORIGIN},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, delete, get, post},
 };
 use axum_login::AuthManagerLayerBuilder;
 use sha2::{Digest, Sha256};
@@ -26,7 +26,7 @@ use tower_sessions::{Expiry, SessionManagerLayer, cookie::SameSite};
 use tower_sessions_sqlx_store::PostgresStore;
 
 use crate::{
-    auth::{Backend, invite},
+    auth::{Backend, google, invite},
     error::AppError,
     jobs::Jobs,
     mail::Mailer,
@@ -56,12 +56,17 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .route("/auth/totp/enroll", post(auth::totp::enroll))
         .route("/auth/totp/confirm", post(auth::totp::confirm))
         .route("/auth/totp/verify", post(auth::totp::verify))
+        .route("/auth/providers", get(google::providers))
+        .route("/auth/google/start", get(google::start))
+        .route("/auth/google/callback", get(google::callback))
         .route("/auth/invite/{token}", post(invite::accept))
         .route("/auth/reset", post(invite::request_reset))
         .route("/auth/reset/{token}", post(invite::reset))
         .route("/admin/invites", post(invite::create))
         .route("/me", get(api::me::get).patch(api::me::patch))
         .route("/me/password", post(api::me::password))
+        .route("/me/google/link", post(google::link))
+        .route("/me/google", delete(google::unlink))
         .fallback(not_found)
         .route_layer(middleware::from_fn_with_state(state.clone(), same_origin))
         // Set after the check, so a wrong method is still 405 and not 403.
