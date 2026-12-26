@@ -333,6 +333,9 @@ async fn finish(
             if owner(&state.db, &profile.sub).await? != Some(user.id) {
                 return Err(OTHER_ACCOUNT);
             }
+            // A new id: whoever holds a copy of the cookie must not share in
+            // the proof, or have started this flow to get it.
+            auth.session.cycle_id().await?;
             record_reauth(&auth.session, user).await?;
             Ok("/settings")
         }

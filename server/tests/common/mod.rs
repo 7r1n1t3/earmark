@@ -26,8 +26,9 @@ use music_library::{
     storage::Storage,
 };
 use reqwest::{
-    Client, Response,
-    header::{HeaderMap, HeaderValue, ORIGIN},
+    Client, ClientBuilder, Response,
+    cookie::{CookieStore, Jar},
+    header::{COOKIE, HeaderMap, HeaderValue, ORIGIN},
     redirect::Policy,
 };
 use serde_json::{Value, json};
@@ -157,14 +158,31 @@ impl TestApp {
     /// because the address is loopback, which the jar treats as secure.
     /// Redirects are left to the test.
     pub fn client(&self) -> Client {
-        let mut headers = HeaderMap::new();
-        headers.insert(ORIGIN, HeaderValue::from_str(&self.base_url).unwrap());
-        Client::builder()
-            .cookie_store(true)
-            .default_headers(headers)
-            .redirect(Policy::none())
+        self.client_with_jar(Arc::default())
+    }
+
+    /// As [`client`](Self::client), with a cookie jar the test can look into.
+    pub fn client_with_jar(&self, jar: Arc<Jar>) -> Client {
+        self.builder(HeaderMap::new())
+            .cookie_provider(jar)
             .build()
             .unwrap()
+    }
+
+    /// Someone who holds a copy of the cookies `jar` has now, and keeps sending
+    /// them whatever the server says, with a forged `Origin`.
+    pub fn thief(&self, jar: &Jar) -> Client {
+        let url = self.url("/").parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(COOKIE, jar.cookies(&url).expect("a cookie to copy"));
+        self.builder(headers).build().unwrap()
+    }
+
+    fn builder(&self, mut headers: HeaderMap) -> ClientBuilder {
+        headers.insert(ORIGIN, HeaderValue::from_str(&self.base_url).unwrap());
+        Client::builder()
+            .default_headers(headers)
+            .redirect(Policy::none())
     }
 
     /// The absolute URL of `path`, which starts with `/`.

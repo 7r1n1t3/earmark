@@ -468,6 +468,9 @@ async fn a_google_user_is_asked_for_a_code_only_after_turning_it_on(db: PgPool) 
     let (secret, recovery) = app.enrol(&client).await;
     assert_eq!(recovery.len(), 10);
     assert!(signed_in(&app, &client).await);
+    // That used the permission up.
+    expect(enroll(&app, &client).await, 403, "reauth_required").await;
+    reauth(&app, &fake, &client, profile("1", "ann@x.com")).await;
     let response = app.post(&client, "/api/auth/totp/enroll", json!({})).await;
     expect(response, 409, "totp_already_enrolled").await;
     // Having one changes nothing until it is turned on.
@@ -707,6 +710,47 @@ async fn the_permission_to_enrol_is_the_users_who_signed_in_again(db: PgPool) {
     let to = sign_in(&app, &fake, &client, None, profile("2", "bob@x.com")).await;
     assert_eq!(to, "/");
     expect(enroll(&app, &client).await, 403, "reauth_required").await;
+}
+
+/// A browser signed in with Google, and someone holding a copy of its cookie.
+async fn robbed_google_user(app: &TestApp, fake: &Fake) -> (Client, Client) {
+    let jar = Arc::default();
+    let client = app.client_with_jar(Arc::clone(&jar));
+    invite(app, "ann@x.com", "tok").await;
+    let ann = profile("1", "ann@x.com");
+    assert_eq!(sign_in(app, fake, &client, Some("tok"), ann).await, "/");
+    let thief = app.thief(&jar);
+    assert!(signed_in(app, &thief).await);
+    (client, thief)
+}
+
+#[sqlx::test]
+async fn a_copied_cookie_gets_nothing_from_its_owner_signing_in_again(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let (client, thief) = robbed_google_user(&app, &fake).await;
+
+    let to = reauth(&app, &fake, &client, profile("1", "ann@x.com")).await;
+    assert_eq!(to, "/settings");
+    expect(enroll(&app, &thief).await, 401, "not_signed_in").await;
+    let response = confirm(&app, &thief, "000000").await;
+    expect(response, 401, "not_signed_in").await;
+    assert!(!signed_in(&app, &thief).await);
+    app.enrol(&client).await;
+}
+
+#[sqlx::test]
+async fn a_copied_cookie_gets_nothing_from_sending_its_owner_to_google(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let (client, thief) = robbed_google_user(&app, &fake).await;
+
+    // The thief starts, and the owner is brought to open the address.
+    let url = start_reauth(&app, &thief).await;
+    let code = fake.consent(&url, profile("1", "ann@x.com"));
+    let to = callback(&app, &client, &code, &state_of(&url)).await;
+    assert_eq!(to, "/settings");
+    expect(enroll(&app, &thief).await, 401, "not_signed_in").await;
+    assert!(!signed_in(&app, &thief).await);
+    assert!(signed_in(&app, &client).await);
 }
 
 #[sqlx::test]

@@ -291,6 +291,12 @@ pub async fn reauthenticated(
     }))
 }
 
+/// Uses the proof up: it is good for one authenticator.
+pub async fn forget_reauth(session: &Session) -> Result<(), tower_sessions::session::Error> {
+    session.remove_value(REAUTH_KEY).await?;
+    Ok(())
+}
+
 /// Signs `user` in. Call only once every factor they need has been checked.
 pub async fn complete_login(auth: &mut AuthSession, user: &User) -> Result<(), AppError> {
     discard_pending(&auth.session).await?;

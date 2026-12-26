@@ -10,7 +10,8 @@ use totp_rs::{Builder, Totp};
 use ts_rs::TS;
 
 use super::{
-    AuthSession, User, complete_login, discard_pending, pending_id, pending_user, reauthenticated,
+    AuthSession, User, complete_login, discard_pending, forget_reauth, pending_id, pending_user,
+    reauthenticated,
 };
 use crate::{
     error::{ApiJson, AppError},
@@ -376,6 +377,7 @@ pub async fn confirm(
     if let Some(user) = &auth.user {
         require_reauth(&auth, user).await?;
         let recovery_codes = confirm_enrolment(&state, user, &body.code).await?;
+        forget_reauth(&auth.session).await?;
         return Ok(Json(RecoveryCodes { recovery_codes }));
     }
     let attempt = PendingAttempt::start(&state, &auth).await?;
