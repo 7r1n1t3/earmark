@@ -1,0 +1,18 @@
+# Only what the images are built from. Everything else, above all config.toml,
+# deploy/.env and deploy/secrets/, never enters the build context.
+*
+!server
+!web
+!deploy/backup.sh
+server/target
+web/node_modules
+web/build
+web/.svelte-kit
+web/src/lib/paraglide
+web/project.inlang/cache
+web/test-results
+web/playwright-report
+**/config.toml
+**/.env*
+**/*.pem
+**/*.key

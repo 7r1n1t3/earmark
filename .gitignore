@@ -12,3 +12,5 @@ config.toml
 *.musiclib
 web/test-results/
 web/playwright-report/
+# The Storage Box key and known_hosts of a deployment.
+deploy/secrets/

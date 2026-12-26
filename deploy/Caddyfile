@@ -1,0 +1,29 @@
+# Keeps tokens out of the logs: invite, reset and share links carry theirs in
+# the path, Google sign-in in the query, and a Referer repeats either.
+(no_tokens) {
+	format filter {
+		wrap json
+		fields {
+			request>uri regexp `(/(?:share|invite|reset)/|\?).*` `${1}REDACTED`
+			request>headers>Referer delete
+			resp_headers>Location delete
+		}
+	}
+}
+
+{
+	# The default logger, which also gets errors with the request they failed.
+	log default {
+		import no_tokens
+	}
+}
+
+{$SITE_ADDRESS} {
+	log {
+		import no_tokens
+	}
+	# No body limit or timeout here: uploads are large and slow, and the app
+	# answers the last part only once the file is on the Storage Box. The app
+	# enforces storage.max_upload_mb itself.
+	reverse_proxy app:8080
+}

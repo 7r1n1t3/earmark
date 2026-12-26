@@ -1,0 +1,122 @@
+# Production: Caddy, the app, Postgres and the nightly backup. See README.md.
+#   docker compose -f deploy/compose.yml up -d --build
+# Settings come from deploy/.env and ../config.toml.
+name: music-library
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PUBLISH:-80}:80"
+      - "${HTTPS_PUBLISH:-443}:443"
+      - "${HTTPS_PUBLISH:-443}:443/udp"
+    environment:
+      SITE_ADDRESS: ${DOMAIN:?set DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  # No ports: the app believes X-Forwarded-For from private addresses, so Caddy
+  # must be the only way in.
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: app
+      args:
+        APP_UID: ${APP_UID:-10001}
+    restart: unless-stopped
+    environment:
+      APP__SERVER__PUBLIC_URL: ${PUBLIC_URL:-https://${DOMAIN}}
+      APP__DATABASE__URL: postgres://music:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@postgres:5432/music
+      APP__STORAGE__HOST: ${BOX_HOST:?set BOX_HOST in deploy/.env}:${BOX_PORT:-23}
+      APP__STORAGE__USER: ${BOX_USER:?set BOX_USER in deploy/.env}
+      APP__STORAGE__SSH_KEY_PATH: /etc/music/storage_key
+      APP__STORAGE__CACHE_DIR: /var/cache/music
+    volumes:
+      - &config
+        type: bind
+        source: ${CONFIG_FILE:-../config.toml}
+        target: /etc/music/config.toml
+        read_only: true
+        bind: { create_host_path: false }
+      - &key
+        type: bind
+        source: ${SSH_KEY_FILE:-./secrets/storage_key}
+        target: /etc/music/storage_key
+        read_only: true
+        bind: { create_host_path: false }
+      - &known_hosts
+        type: bind
+        source: ${KNOWN_HOSTS_FILE:-./secrets/known_hosts}
+        target: /etc/ssh/ssh_known_hosts
+        read_only: true
+        bind: { create_host_path: false }
+      - cache:/var/cache/music
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: music
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: music
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: while the database is first set up, it listens only locally.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "music", "-d", "music"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  backup:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: backup
+      args:
+        APP_UID: ${APP_UID:-10001}
+    restart: unless-stopped
+    init: true
+    environment:
+      PGHOST: postgres
+      PGUSER: music
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: music
+      BOX_HOST: ${BOX_HOST}
+      BOX_PORT: ${BOX_PORT:-23}
+      BOX_USER: ${BOX_USER}
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?set BACKUP_AGE_RECIPIENT in deploy/.env}
+      BACKUP_TIME: ${BACKUP_TIME:-03:30}
+    volumes:
+      - *key
+      - *known_hosts
+    # The base image declares a data volume, which this service has no use for.
+    tmpfs:
+      - /var/lib/postgresql
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+# So that Caddy sees the real address of IPv6 visitors too, which the sign-in
+# rate limits go by.
+networks:
+  default:
+    enable_ipv6: true
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres:
+  cache:
