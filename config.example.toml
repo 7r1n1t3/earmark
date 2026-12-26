@@ -1,0 +1,39 @@
+# Copy to config.toml (ignored by git) and fill in. Every setting can be
+# overridden by an environment variable named APP__SECTION__KEY, for example
+# APP__EMAIL__PASSWORD or APP__AUTH__GOOGLE__CLIENT_ID.
+
+[server]
+public_url = "https://music.example.com"
+
+[database]
+url = "postgres://app@localhost/music"
+# For deploy/compose.dev.yml: "postgres://music:music-dev@127.0.0.1:5432/music"
+
+[email]
+smtp_host = "mail.example.com"
+smtp_port = 587
+tls = "starttls"          # or "tls"
+username = "noreply@example.com"
+password = ""             # or APP__EMAIL__PASSWORD
+from = "Music Library <noreply@example.com>"
+
+[auth]
+invite_expiry_hours = 72
+reset_expiry_minutes = 30
+secret_key = ""           # encrypts 2FA secrets
+
+[auth.google]             # leave out to disable Google sign-in
+client_id = ""
+client_secret = ""
+
+[storage]
+host = "uXXXXXX.your-storagebox.de"
+user = "uXXXXXX"
+ssh_key_path = "/etc/music/storage_key"
+max_connections = 6
+cache_dir = "/var/cache/music"
+cache_max_gb = 10
+max_upload_mb = 500
+
+[catalogue]
+contact = "you@example.com"   # sent to MusicBrainz

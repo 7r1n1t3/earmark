@@ -1,0 +1,25 @@
+# Postgres for local development and tests. These credentials are for this
+# throwaway database only; it listens on the loopback interface.
+#   docker compose -f deploy/compose.dev.yml up -d
+#   export DATABASE_URL=postgres://music:music-dev@127.0.0.1:5432/music
+name: music-library-dev
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: music
+      POSTGRES_PASSWORD: music-dev
+      POSTGRES_DB: music
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "music", "-d", "music"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres:
