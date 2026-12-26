@@ -15,6 +15,7 @@ use music_library::{
     },
     app,
     auth::{password, totp},
+    cache::Cache,
     config::{self, Config},
     i18n::Locale,
     jobs::purge,
@@ -82,6 +83,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let mailer = SmtpMailer::new(&config.email)?;
     let storage = Storage::sftp(&config.storage)?;
     let uploads = Uploads::new(&config.storage.cache_dir, config.storage.max_upload_mb);
+    let cache_bytes = config.storage.cache_max_gb.saturating_mul(1 << 30);
+    let cache = Cache::new(&config.storage.cache_dir, cache_bytes);
     tokio::spawn(clean_up(db.clone(), config.storage.cache_dir));
     let listener = TcpListener::bind(&listen)
         .await
@@ -95,6 +98,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         storage,
         musicbrainz,
         uploads,
+        cache,
     );
     let jobs = music_library::jobs(&state, Arc::new(mailer));
     tokio::spawn(async move { jobs.work().await });

@@ -6,6 +6,7 @@ pub mod comments;
 pub mod groups;
 pub mod items;
 pub mod me;
+pub mod stream;
 pub mod uploads;
 
 /// Tells a null apart from an absent field, with `#[serde(default)]`.

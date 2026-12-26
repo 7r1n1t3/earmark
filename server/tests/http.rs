@@ -8,6 +8,7 @@ use axum::{
 };
 use music_library::{
     api::{catalogue::Catalogue, uploads::Uploads},
+    cache::Cache,
     config::Auth,
     error::AppError,
     state::AppState,
@@ -41,6 +42,7 @@ fn app(web_dir: &Path) -> Router {
             Storage::fs(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap(),
             Catalogue::new("tests@example.com", "http://127.0.0.1:9"),
             Uploads::new(Path::new(env!("CARGO_TARGET_TMPDIR")), 500),
+            Cache::new(Path::new(env!("CARGO_TARGET_TMPDIR")), 0),
         ),
         web_dir,
     )

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod cache;
 pub mod config;
 pub mod error;
 pub mod i18n;
@@ -85,6 +86,7 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
             patch(api::items::patch).delete(api::items::delete),
         )
         .route("/items/{id}/restore", post(api::items::restore))
+        .route("/items/{id}/stream", get(api::stream::get))
         .route("/items/{id}/comment", put(api::comments::put))
         .route("/catalogue/search", get(api::catalogue::search))
         .route(

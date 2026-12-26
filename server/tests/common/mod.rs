@@ -17,6 +17,7 @@ use music_library::{
     api::{catalogue::Catalogue, uploads::Uploads},
     app,
     auth::password,
+    cache::Cache,
     config::Auth,
     i18n::Locale,
     jobs::Jobs,
@@ -114,6 +115,7 @@ impl TestApp {
             storage,
             catalogue,
             uploads,
+            Cache::new(&cache_dir.0, 1 << 30),
         );
         change(&mut state);
         let outbox = Arc::new(Outbox::default());

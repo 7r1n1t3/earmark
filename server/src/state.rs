@@ -8,6 +8,7 @@ use tower_sessions_sqlx_store::PostgresStore;
 use crate::{
     api::{catalogue::Catalogue, uploads::Uploads},
     auth::google::{Endpoints, Google},
+    cache::Cache,
     config,
     limit::RateLimiter,
     seal::Sealer,
@@ -27,6 +28,7 @@ pub struct AppState {
     pub sealer: Arc<Sealer>,
     pub storage: Arc<Storage>,
     pub uploads: Arc<Uploads>,
+    pub cache: Arc<Cache>,
     /// Replace it to use a stand-in for MusicBrainz.
     pub catalogue: Arc<Catalogue>,
     /// Absent without `[auth.google]`. Replace it to use another provider.
@@ -42,6 +44,7 @@ impl AppState {
         storage: Storage,
         catalogue: Catalogue,
         uploads: Uploads,
+        cache: Cache,
     ) -> AppState {
         let origin = config::origin(&public_url).expect("an http or https public URL");
         let public_url = public_url.trim_end_matches('/');
@@ -61,6 +64,7 @@ impl AppState {
             storage: Arc::new(storage),
             catalogue: Arc::new(catalogue),
             uploads: Arc::new(uploads),
+            cache: Arc::new(cache),
         }
     }
 }
