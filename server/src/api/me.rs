@@ -24,6 +24,8 @@ pub(crate) fn is_valid_name(name: &str) -> bool {
 #[derive(Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
 pub struct Me {
+    /// To tell one's own items and comments.
+    id: Uuid,
     name: String,
     locale: String,
     #[ts(type = "\"mp3\" | \"original\"")]
@@ -36,7 +38,7 @@ pub struct Me {
 
 async fn load(db: &PgPool, user: Uuid) -> Result<Me, sqlx::Error> {
     sqlx::query_as(
-        "SELECT name, locale, stream_format, totp_on_google, is_admin,
+        "SELECT id, name, locale, stream_format, totp_on_google, is_admin,
                 password_hash IS NOT NULL AS has_password,
                 EXISTS (SELECT 1 FROM oauth_identities
                         WHERE user_id = users.id AND provider = 'google') AS google_linked

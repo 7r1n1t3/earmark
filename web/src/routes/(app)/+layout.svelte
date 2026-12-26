@@ -9,10 +9,19 @@
   import { adopt, session, signOut, toSignIn } from '$lib/session.svelte';
   import { m } from '$lib/paraglide/messages.js';
   import ErrorText from '$lib/components/ErrorText.svelte';
+  import Sidebar from '$lib/components/library/Sidebar.svelte';
+  import { loadGroups } from '$lib/library/groups.svelte';
+  import PlayerBar from '$lib/player/PlayerBar.svelte';
+  import { player } from '$lib/player/store';
 
   let { children } = $props();
 
   let error = $state<string | null>(null);
+
+  // The player follows the account's format, also when settings change it.
+  $effect(() => {
+    if (session.me) player.useFormat(session.me.stream_format);
+  });
 
   onMount(async () => {
     try {
@@ -31,6 +40,7 @@
     // A sign-in with Google ends on the library, whatever was wanted.
     const target = takeReturn();
     if (target) await goto(target, { replaceState: true });
+    await loadGroups();
   });
 
   async function leave() {
@@ -54,7 +64,9 @@
       <nav>
         <a href="/" aria-current={current('/')}>{m.library()}</a>
       </nav>
+      <Sidebar />
       <nav class="foot">
+        <a href="/trash" aria-current={current('/trash')}>{m.trash()}</a>
         <a href="/settings" aria-current={current('/settings')}>{m.settings()}</a>
         {#if session.me.is_admin}
           <a href="/admin" aria-current={current('/admin')}>{m.admin()}</a>
@@ -66,6 +78,7 @@
     <main>
       {@render children()}
     </main>
+    <PlayerBar />
   </div>
 {:else}
   <ErrorText code={error} />
@@ -74,7 +87,8 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: 260px 1fr;
+    grid-template-columns: 260px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
     height: 100dvh;
   }
 
@@ -129,8 +143,8 @@
 
   @media (max-width: 720px) {
     .shell {
-      grid-template-columns: 1fr;
-      grid-template-rows: auto 1fr;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
     }
 
     aside {

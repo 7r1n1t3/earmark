@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use axum::{
     Form, Json, Router,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{HeaderMap, StatusCode, Uri, header::AUTHORIZATION},
     response::Redirect,
     routing::{get, post},
 };
@@ -214,6 +214,34 @@ async fn userinfo(
     })))
 }
 
+/// The one album and the one song the fake MusicBrainz knows.
+const ALBUM: &str = "11111111-1111-1111-1111-111111111111";
+const SONG: &str = "22222222-2222-2222-2222-222222222222";
+
+async fn musicbrainz(uri: Uri) -> Result<Json<Value>, StatusCode> {
+    let credit = json!([{ "name": "Miles Davis" }]);
+    let relation = |url: &str| json!({ "type": "streaming", "url": { "resource": url } });
+    let album = json!({
+        "id": ALBUM, "title": "Kind of Blue", "artist-credit": credit,
+        "first-release-date": "1959-08-17", "primary-type": "Album",
+    });
+    let song = json!({
+        "id": SONG, "title": "So What", "artist-credit": credit,
+        "first-release-date": "1959", "length": 545_000,
+    });
+    let path = uri.path().trim_start_matches("/musicbrainz/");
+    Ok(Json(match path {
+        "release-group" => json!({ "release-groups": [album] }),
+        "recording" => json!({ "recordings": [song] }),
+        "release" => json!({ "releases": [{ "relations": [
+            relation("https://open.spotify.com/album/kind-of-blue"),
+        ] }] }),
+        _ if path == format!("release-group/{ALBUM}") => album,
+        _ if path == format!("recording/{SONG}") => song,
+        _ => return Err(StatusCode::NOT_FOUND),
+    }))
+}
+
 /// An empty `music_e2e` next to the database of `DATABASE_URL`, which must be
 /// on this machine: nothing elsewhere is ever dropped.
 async fn database() -> Result<PgPool, Box<dyn Error>> {
@@ -268,7 +296,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         format!("http://{APP}"),
         &auth,
         Storage::fs(&storage_dir)?,
-        // Answers 404 to everything: the catalogue is unavailable.
         Catalogue::new("e2e@example.com", &format!("{stand_ins_url}/musicbrainz")),
         Uploads::new(&cache_dir, 500),
         Cache::new(&cache_dir, 1 << 30),
@@ -297,6 +324,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .route("/google/auth", get(consent))
         .route("/google/token", post(token))
         .route("/google/userinfo", get(userinfo))
+        .route("/musicbrainz/{*path}", get(musicbrainz))
         .with_state(StandIns {
             db,
             outbox,

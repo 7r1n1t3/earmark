@@ -347,10 +347,14 @@ async fn sign_up_needs_a_verified_address_that_matches_the_invite(db: PgPool) {
     let ann = profile("1", "ann@x.com");
     let to = sign_in(&app, &fake, &client, Some("tok"), ann).await;
     assert_eq!(to, "/");
+    let id: sqlx::types::Uuid = sqlx::query_scalar("SELECT id FROM users")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
     assert_eq!(
         me(&app, &client).await,
         json!({
-            "name": "Ann Example", "locale": "de", "stream_format": "mp3",
+            "id": id, "name": "Ann Example", "locale": "de", "stream_format": "mp3",
             "totp_on_google": false, "google_linked": true,
             "has_password": false, "is_admin": false,
         })

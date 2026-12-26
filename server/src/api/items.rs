@@ -27,6 +27,18 @@ pub(crate) const MAX_URL_BYTES: usize = 2000;
 const NOT_FOUND: AppError = AppError(StatusCode::NOT_FOUND, "not_found");
 const FORBIDDEN: AppError = AppError(StatusCode::FORBIDDEN, "forbidden");
 
+/// The audio of a file item, from its original.
+#[derive(Serialize, sqlx::FromRow, TS)]
+#[ts(export)]
+pub struct ItemFile {
+    #[ts(type = "\"preparing\" | \"ready\" | \"failed\"")]
+    status: String,
+    /// Seconds. Like the waveform, known once the file is ready.
+    duration: Option<f64>,
+    /// 0 to 1.
+    peaks: Option<Vec<f32>>,
+}
+
 /// An item with its links and everyone's comments.
 #[derive(Serialize, sqlx::FromRow, TS)]
 #[ts(export)]
@@ -53,6 +65,9 @@ pub struct Item {
     links: Vec<Link>,
     #[sqlx(skip)]
     comments: Vec<Comment>,
+    /// Null for an entry.
+    #[sqlx(skip)]
+    file: Option<ItemFile>,
 }
 
 #[derive(Clone, Serialize, sqlx::FromRow, TS)]
@@ -104,6 +119,14 @@ pub(crate) async fn load(db: &PgPool, ids: &[Uuid]) -> Result<Vec<Item>, sqlx::E
     .fetch_all(db)
     .await?;
 
+    let files: Vec<Of<ItemFile>> = sqlx::query_as(
+        "SELECT item_id, status, duration, peaks FROM files
+         WHERE item_id = ANY($1) AND variant = 'original'",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+
     let at: HashMap<Uuid, usize> = items
         .iter()
         .enumerate()
@@ -117,6 +140,11 @@ pub(crate) async fn load(db: &PgPool, ids: &[Uuid]) -> Result<Vec<Item>, sqlx::E
     for comment in comments {
         if let Some(&index) = at.get(&comment.item_id) {
             items[index].comments.push(comment.value);
+        }
+    }
+    for file in files {
+        if let Some(&index) = at.get(&file.item_id) {
+            items[index].file = Some(file.value);
         }
     }
     Ok(items)

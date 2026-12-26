@@ -1,10 +1,10 @@
 // The signed-in user. The `(app)` layout fills it before it shows a page, so
 // those pages may take `session.me!`.
 import { goto } from '$app/navigation';
-import { api } from '$lib/api/client';
+import { api, onSignedOut } from '$lib/api/client';
 import type { Me } from '$lib/types/Me';
 import { baseLocale, clearLocale, getLocale, setLocale, toLocale } from '$lib/i18n';
-import { clearReturn, takeReturn } from '$lib/return';
+import { clearReturn, rememberReturn, takeReturn } from '$lib/return';
 
 export const session = $state<{ me: Me | null }>({ me: null });
 
@@ -33,6 +33,14 @@ export function toSignIn() {
   clearLocale();
   location.replace('/login');
 }
+
+// A session that ends under a signed-in page, whichever call notices it.
+// Without a user there is nothing to leave: the layout handles the first load.
+onSignedOut(() => {
+  if (!session.me) return;
+  rememberReturn(location.pathname + location.search);
+  toSignIn();
+});
 
 export async function signOut() {
   await api<void>('POST', '/auth/logout');

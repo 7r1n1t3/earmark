@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError } from './client';
+import { api, ApiError, onSignedOut } from './client';
 
 function answer(status: number, body?: string) {
   const fetch = vi.fn(async () => new Response(body ?? null, { status }));
@@ -59,5 +59,17 @@ describe('api', () => {
       throw new TypeError('offline');
     });
     expect(await codeOf(api('GET', '/me'))).toBe('network');
+  });
+
+  it('tells of a lost session, and only of that', async () => {
+    const act = vi.fn();
+    onSignedOut(act);
+    answer(401, '{"code":"bad_credentials"}');
+    await codeOf(api('POST', '/auth/login', {}));
+    expect(act).not.toHaveBeenCalled();
+    answer(401, '{"code":"not_signed_in"}');
+    await codeOf(api('GET', '/groups'));
+    expect(act).toHaveBeenCalledOnce();
+    onSignedOut(() => {});
   });
 });

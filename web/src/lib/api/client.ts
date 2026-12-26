@@ -10,6 +10,22 @@ export class ApiError extends Error {
   }
 }
 
+let signedOut = () => {};
+
+/** What to do when the server no longer knows who is asking. */
+export function onSignedOut(act: () => void) {
+  signedOut = act;
+}
+
+/**
+ * The error for a code the server answered with. Every refusal passes through
+ * here, so a lost session is noticed in one place.
+ */
+export function fail(code: string, body?: unknown): ApiError {
+  if (code === 'not_signed_in') signedOut();
+  return new ApiError(code, body);
+}
+
 /** The code of whatever was thrown. */
 export function errorCode(error: unknown): string {
   return error instanceof ApiError ? error.code : 'unknown';
@@ -42,5 +58,5 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   }
   if (status >= 200 && status < 300) return answer as T;
   const code = (answer as { code?: unknown } | undefined)?.code;
-  throw new ApiError(typeof code === 'string' ? code : 'internal', answer);
+  throw fail(typeof code === 'string' ? code : 'internal', answer);
 }

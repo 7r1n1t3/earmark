@@ -262,7 +262,7 @@ async fn me_is_read_and_changed(db: PgPool) {
     let cookie = session_cookie(&app.db, ann).await;
     let settings = |name: &str, locale: &str, stream_format: &str| {
         json!({
-            "name": name, "locale": locale, "stream_format": stream_format,
+            "id": ann, "name": name, "locale": locale, "stream_format": stream_format,
             "totp_on_google": false, "google_linked": false,
             "has_password": true, "is_admin": false,
         })

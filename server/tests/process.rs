@@ -12,6 +12,7 @@ use std::{
 
 use common::TestApp;
 use music_library::{config, storage::Storage};
+use reqwest::Client;
 use serde_json::{Value, json};
 use sqlx::{PgPool, types::Uuid};
 
@@ -38,11 +39,15 @@ const TONE: &str = "sine=duration=1";
 /// item's id.
 async fn upload(app: &TestApp, name: &str, bytes: &[u8]) -> Uuid {
     let ann = app.member("ann@x.com").await;
-    let response = app.post(&ann, "/api/groups", json!({ "name": "g" })).await;
+    upload_as(app, &ann, name, bytes).await
+}
+
+async fn upload_as(app: &TestApp, ann: &Client, name: &str, bytes: &[u8]) -> Uuid {
+    let response = app.post(ann, "/api/groups", json!({ "name": "g" })).await;
     let group: Value = response.json().await.unwrap();
     let path = format!("/api/groups/{}/uploads", group["id"].as_str().unwrap());
     let body = json!({ "filename": name, "size": bytes.len() });
-    let response = app.post(&ann, &path, body).await;
+    let response = app.post(ann, &path, body).await;
     let upload: Value = response.json().await.unwrap();
     let url = app.url(&format!("/api/uploads/{}", upload["id"].as_str().unwrap()));
     let response = ann
@@ -490,4 +495,32 @@ async fn tags_leave_what_the_user_changed(pool: PgPool) {
         title_and_artist(&app.db, item).await,
         ("Mine".into(), "Miles Davis".into(), Some(2000))
     );
+}
+
+/// What the screens need to draw the item: its state, length and waveform.
+#[sqlx::test(migrations = false)]
+async fn a_file_item_tells_its_state_length_and_waveform(pool: PgPool) {
+    let app = TestApp::spawn(pool).await;
+    let ann = app.member("ann@x.com").await;
+    let item = upload_as(&app, &ann, "tone.wav", &audio("wav", &[TONE])).await;
+    let group: Uuid = sqlx::query_scalar("SELECT group_id FROM items WHERE id = $1")
+        .bind(item)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    let listed = async || -> Value {
+        let url = app.url(&format!("/api/groups/{group}/items"));
+        let items: Value = ann.get(url).send().await.unwrap().json().await.unwrap();
+        items[0]["file"].clone()
+    };
+
+    let preparing = json!({ "status": "preparing", "duration": null, "peaks": null });
+    assert_eq!(listed().await, preparing);
+
+    app.audio.run_due().await.unwrap();
+
+    let file = listed().await;
+    assert_eq!(file["status"], "ready");
+    assert!((file["duration"].as_f64().unwrap() - 1.0).abs() < 0.01);
+    assert_eq!(file["peaks"].as_array().unwrap().len(), 600);
 }

@@ -25,7 +25,8 @@
 
   let name = $state(session.me!.name);
   let locale = $state(session.me!.locale);
-  let format = $state(session.me!.stream_format);
+  // Follows the player's switch.
+  let format = $derived(session.me!.stream_format);
   let currentPassword = $state('');
   let newPassword = $state('');
   // A 2FA or recovery code, for whatever in the Google section needs one.
