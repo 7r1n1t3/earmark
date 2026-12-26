@@ -6,6 +6,7 @@ pub mod i18n;
 pub mod jobs;
 pub mod limit;
 pub mod mail;
+pub mod perm;
 pub mod seal;
 pub mod state;
 
@@ -17,7 +18,7 @@ use axum::{
     http::{Method, StatusCode, header::ORIGIN},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, delete, get, post},
+    routing::{any, delete, get, patch, post},
 };
 use axum_login::AuthManagerLayerBuilder;
 use sha2::{Digest, Sha256};
@@ -63,6 +64,12 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .route("/auth/reset", post(invite::request_reset))
         .route("/auth/reset/{token}", post(invite::reset))
         .route("/admin/invites", post(invite::create))
+        .route("/groups", get(api::groups::list).post(api::groups::create))
+        .route(
+            "/groups/{id}",
+            patch(api::groups::patch).delete(api::groups::delete),
+        )
+        .route("/groups/{id}/restore", post(api::groups::restore))
         .route("/me", get(api::me::get).patch(api::me::patch))
         .route("/me/password", post(api::me::password))
         .route("/me/google/link", post(google::link))
