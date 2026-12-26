@@ -88,6 +88,17 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .route("/items/{id}/restore", post(api::items::restore))
         .route("/items/{id}/stream", get(api::stream::get))
         .route("/items/{id}/comment", put(api::comments::put))
+        .route(
+            "/groups/{id}/shares",
+            get(api::share::list).post(api::share::create),
+        )
+        .route("/shares/{id}", delete(api::share::revoke))
+        .route("/share/{token}/accept", post(api::share::accept))
+        .route("/groups/{id}/members", get(api::share::members))
+        .route(
+            "/groups/{id}/members/{user}",
+            delete(api::share::remove_member),
+        )
         .route("/catalogue/search", get(api::catalogue::search))
         .route(
             "/groups/{id}/items/from-catalogue",

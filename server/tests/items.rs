@@ -127,6 +127,17 @@ async fn join(db: &PgPool, group: Uuid, user: Uuid, role: &str) {
         .unwrap();
 }
 
+async fn share_link(db: &PgPool, group: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "INSERT INTO share_links (group_id, role, hash)
+         VALUES ($1, 'reader', sha256(gen_random_uuid()::text::bytea)) RETURNING id",
+    )
+    .bind(group)
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
 /// As an upload would leave it: an item added by `user`.
 async fn row(db: &PgPool, group: Uuid, user: Uuid, title: &str) -> Uuid {
     sqlx::query_scalar(
@@ -197,8 +208,7 @@ struct Scene {
     other: Uuid,
 }
 
-/// Every cell of the design's permission table but sharing and members, which
-/// come with share links.
+/// Every cell of the design's permission table.
 #[sqlx::test]
 async fn the_permission_table(pool: PgPool) {
     let app = TestApp::spawn(pool).await;
@@ -210,6 +220,8 @@ async fn the_permission_table(pool: PgPool) {
         people.push(app.member(&email).await);
         ids.push(user_id(&app.db, &email).await);
     }
+    // Whom sharing and member management is tried on.
+    let member = app.user("member@x.com").await;
 
     // Statuses for owner, editor, reader, stranger.
     let table: &[(&str, [u16; 4])] = &[
@@ -227,12 +239,18 @@ async fn the_permission_table(pool: PgPool) {
         ("remove group", [204, 403, 403, 404]),
         // A trashed group is shown to nobody but its owner.
         ("restore group", [200, 404, 404, 404]),
+        ("create link", [201, 403, 403, 404]),
+        ("list links", [200, 403, 403, 404]),
+        ("revoke link", [204, 403, 403, 404]),
+        ("list members", [200, 403, 403, 404]),
+        ("remove member", [204, 403, 403, 404]),
     ];
 
     let scene = async |who: usize| {
         let group = group(&app, &owner, "g", None).await;
         join(&app.db, group, ids[1], "editor").await;
         join(&app.db, group, ids[2], "reader").await;
+        join(&app.db, group, member, "reader").await;
         Scene {
             group,
             own: row(&app.db, group, ids[who], "own").await,
@@ -282,6 +300,28 @@ async fn the_permission_table(pool: PgPool) {
                     age(&app.db, "groups", s.group, 1).await;
                     let path = format!("{groups}/restore");
                     call(&app, client, Method::POST, &path, None).await.0
+                }
+                "create link" => {
+                    let body = Some(json!({ "role": "reader" }));
+                    let path = format!("{groups}/shares");
+                    call(&app, client, Method::POST, &path, body).await.0
+                }
+                "list links" => {
+                    let path = format!("{groups}/shares");
+                    call(&app, client, Method::GET, &path, None).await.0
+                }
+                "revoke link" => {
+                    let link = share_link(&app.db, s.group).await;
+                    let path = format!("/api/shares/{link}");
+                    call(&app, client, Method::DELETE, &path, None).await.0
+                }
+                "list members" => {
+                    let path = format!("{groups}/members");
+                    call(&app, client, Method::GET, &path, None).await.0
+                }
+                "remove member" => {
+                    let path = format!("{groups}/members/{member}");
+                    call(&app, client, Method::DELETE, &path, None).await.0
                 }
                 _ => unreachable!(),
             };
