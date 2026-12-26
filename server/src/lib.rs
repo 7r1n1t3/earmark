@@ -1,10 +1,8 @@
 pub mod config;
 pub mod error;
+pub mod state;
 
 use std::path::Path;
-
-// Pinned in Cargo.toml ahead of the session layer that will use it.
-use tower_sessions_sqlx_store as _;
 
 use axum::{
     Router,
@@ -13,10 +11,10 @@ use axum::{
 };
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::error::AppError;
+use crate::{error::AppError, state::AppState};
 
 /// The API under `/api`, and the built web app from `web_dir` everywhere else.
-pub fn app(web_dir: &Path) -> Router {
+pub fn app(state: AppState, web_dir: &Path) -> Router {
     let api = Router::new()
         .route("/health", get(health))
         .fallback(not_found)
@@ -33,6 +31,7 @@ pub fn app(web_dir: &Path) -> Router {
         .route("/api/", any(not_found))
         .nest_service("/_app", assets)
         .fallback_service(spa)
+        .with_state(state)
 }
 
 async fn health() -> StatusCode {

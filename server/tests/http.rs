@@ -6,7 +6,8 @@ use axum::{
     http::{Request, StatusCode},
     response::IntoResponse,
 };
-use music_library::{app, error::AppError};
+use music_library::{error::AppError, state::AppState};
+use sqlx::PgPool;
 use tower::ServiceExt;
 
 /// A stand-in for `web/build`.
@@ -16,6 +17,12 @@ fn web_dir(test: &str) -> PathBuf {
     std::fs::write(dir.join("index.html"), "<p>shell</p>").unwrap();
     std::fs::write(dir.join("_app/start.js"), "start()").unwrap();
     dir
+}
+
+/// The app with a database that is never connected to.
+fn app(web_dir: &Path) -> Router {
+    let db = PgPool::connect_lazy("postgres://127.0.0.1/unused").unwrap();
+    music_library::app(AppState { db }, web_dir)
 }
 
 async fn send(app: Router, method: &str, uri: &str) -> (StatusCode, String) {
