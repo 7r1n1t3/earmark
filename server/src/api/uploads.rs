@@ -46,7 +46,8 @@ use crate::{
     state::AppState,
 };
 
-/// The job that reads an uploaded file and converts it: `{"item_id": ...}`.
+/// The job that reads an uploaded file and converts it: `{"item_id": ...}`,
+/// with the `title` and `artist` the file name gave, which tags may replace.
 pub const PROCESS_JOB: &str = "process_audio";
 
 /// The folder below the cache folder that holds partial files.
@@ -77,6 +78,11 @@ impl Uploads {
             max_bytes: max_upload_mb.saturating_mul(1024 * 1024),
             busy: Mutex::default(),
         }
+    }
+
+    /// Where the conversion of a file keeps its temporary files.
+    pub fn work_dir(&self) -> PathBuf {
+        self.dir.with_file_name("process")
     }
 
     fn partial(&self, id: Uuid) -> PathBuf {
@@ -438,8 +444,8 @@ async fn record(
     .bind(upload.group_id)
     .bind(user)
     .bind(audio.kind)
-    .bind(title)
-    .bind(artist)
+    .bind(&title)
+    .bind(&artist)
     .fetch_one(&mut *tx)
     .await?;
     sqlx::query(
@@ -454,7 +460,8 @@ async fn record(
     .bind(audio.mime)
     .execute(&mut *tx)
     .await?;
-    Jobs::enqueue(&mut *tx, PROCESS_JOB, json!({ "item_id": item })).await?;
+    let job = json!({ "item_id": item, "title": title, "artist": artist });
+    Jobs::enqueue(&mut *tx, PROCESS_JOB, job).await?;
     tx.commit().await.map_err(Failed::Unknown)?;
     Ok(item)
 }

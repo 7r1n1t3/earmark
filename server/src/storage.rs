@@ -32,6 +32,14 @@ pub enum StorageError {
     Local(#[from] io::Error),
 }
 
+impl StorageError {
+    /// Whether trying again later may work: the storage failed, rather than
+    /// the file being missing or something being wrong on this machine.
+    pub fn unavailable(&self) -> bool {
+        matches!(self, StorageError::Storage(e) if e.kind() != opendal::ErrorKind::NotFound)
+    }
+}
+
 impl From<StorageError> for AppError {
     fn from(error: StorageError) -> AppError {
         let cause = error.to_string();

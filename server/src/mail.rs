@@ -17,7 +17,7 @@ use sqlx::PgExecutor;
 use crate::{
     config,
     i18n::{Locale, t},
-    jobs::{Handler, Jobs},
+    jobs::{Failure, Handler, Jobs},
     seal::Sealer,
 };
 
@@ -156,7 +156,7 @@ pub struct Deliver {
 
 #[async_trait]
 impl Handler for Deliver {
-    async fn run(&self, payload: Value) -> Result<(), String> {
+    async fn run(&self, payload: Value) -> Result<(), Failure> {
         let envelope: Envelope = payload["sealed"]
             .as_str()
             .and_then(|sealed| BASE64.decode(sealed.as_bytes()).ok())
@@ -165,6 +165,7 @@ impl Handler for Deliver {
             .ok_or("cannot decrypt a queued mail: has auth.secret_key changed?")?;
         self.mailer
             .send(&envelope.to, envelope.locale, envelope.mail)
-            .await
+            .await?;
+        Ok(())
     }
 }

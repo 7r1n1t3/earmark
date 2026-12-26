@@ -193,7 +193,8 @@ async fn two_chunks_assemble_to_the_file_that_was_sent(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(kind, "process_audio");
-    assert_eq!(payload, json!({ "item_id": item["id"] }));
+    let defaults = json!({ "item_id": item["id"], "title": "So What", "artist": "Miles Davis" });
+    assert_eq!(payload, defaults);
     assert_eq!(count(&app.db, "uploads").await, 0);
     assert_eq!(files_in(app.cache_dir()), Vec::<PathBuf>::new());
     assert_eq!(received(&app, &ann, id).await.0, 404);

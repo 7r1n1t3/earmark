@@ -30,7 +30,7 @@ use tower_sessions_sqlx_store::PostgresStore;
 use crate::{
     auth::{Backend, google, invite},
     error::AppError,
-    jobs::{Jobs, purge},
+    jobs::{Jobs, process_audio::ProcessAudio, purge},
     mail::Mailer,
     state::AppState,
 };
@@ -123,8 +123,8 @@ pub fn app(state: AppState, web_dir: &Path) -> Router {
         .with_state(state)
 }
 
-/// The queue with every kind of job this program runs. Mail goes through
-/// `mailer`.
+/// The queue with every kind of job but the conversions of [`audio_jobs`]. Mail
+/// goes through `mailer`.
 pub fn jobs(state: &AppState, mailer: Arc<dyn Mailer>) -> Jobs {
     let deliver = mail::Deliver {
         mailer,
@@ -134,6 +134,12 @@ pub fn jobs(state: &AppState, mailer: Arc<dyn Mailer>) -> Jobs {
         .handle(mail::JOB, deliver)
         .handle(purge::JOB, purge::DeleteFile(state.storage.clone()))
         .handle(invite::RESET_JOB, invite::ResetMail(state.clone()))
+}
+
+/// The queue of conversions. It has a worker of its own, so that one file is
+/// converted at a time and nothing else waits for it.
+pub fn audio_jobs(state: &AppState) -> Jobs {
+    Jobs::new(state.db.clone()).handle(api::uploads::PROCESS_JOB, ProcessAudio::new(state))
 }
 
 /// A new secret for a link: 256 random bits in base64url.

@@ -646,7 +646,8 @@ async fn an_unreachable_storage_leaves_the_deletion_queued(pool: PgPool) {
         .fetch_one(&app.db)
         .await
         .unwrap();
-    assert_eq!(attempts, 1);
+    // An outage does not count towards giving up.
+    assert_eq!(attempts, 0);
     assert!(failed.contains("audio/x/original"), "{failed}");
 }
 

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use music_library::{
-    jobs::{Handler, Jobs},
+    jobs::{Failure, Handler, Jobs},
     state,
 };
 use serde_json::{Value, json};
@@ -22,10 +22,10 @@ impl Recorder {
 
 #[async_trait]
 impl Handler for Recorder {
-    async fn run(&self, payload: Value) -> Result<(), String> {
+    async fn run(&self, payload: Value) -> Result<(), Failure> {
         self.0.lock().unwrap().push(payload.clone());
         match payload.as_str() {
-            Some("fail") => Err("told to".to_owned()),
+            Some("fail") => Err("told to".into()),
             Some("panic") => panic!("told to"),
             _ => Ok(()),
         }

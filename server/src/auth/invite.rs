@@ -17,7 +17,7 @@ use crate::{
     api::{client_ip::ClientIp, me::is_valid_name},
     error::{ApiJson, AppError},
     i18n::Locale,
-    jobs::{Handler, Jobs},
+    jobs::{Failure, Handler, Jobs},
     mail::{self, Mail},
     new_token,
     state::AppState,
@@ -200,11 +200,11 @@ pub(crate) struct ResetMail(pub AppState);
 
 #[async_trait]
 impl Handler for ResetMail {
-    async fn run(&self, payload: Value) -> Result<(), String> {
+    async fn run(&self, payload: Value) -> Result<(), Failure> {
         let email = payload["email"].as_str().ok_or("no address in the job")?;
         send_reset(&self.0, email).await.map_err(|e| match e {
-            sqlx::Error::Database(e) => e.message().to_owned(),
-            _ => "database unavailable".to_owned(),
+            sqlx::Error::Database(e) => e.message().into(),
+            _ => "database unavailable".into(),
         })
     }
 }

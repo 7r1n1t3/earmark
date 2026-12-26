@@ -8,7 +8,11 @@ use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::{PgPool, types::Uuid};
 
-use crate::{api, jobs::Handler, storage::Storage};
+use crate::{
+    api,
+    jobs::{Failure, Handler},
+    storage::Storage,
+};
 
 /// The job that removes one stored file: `{"path": ...}`.
 pub const JOB: &str = "delete_file";
@@ -17,11 +21,18 @@ pub struct DeleteFile(pub Arc<Storage>);
 
 #[async_trait]
 impl Handler for DeleteFile {
-    async fn run(&self, payload: Value) -> Result<(), String> {
+    async fn run(&self, payload: Value) -> Result<(), Failure> {
         let path = payload["path"].as_str().ok_or("no path")?;
         let deleted = self.0.delete(path).await;
         // Named, so that a file left behind for good can be found in the log.
-        deleted.map_err(|e| format!("{path}: {e}"))
+        deleted.map_err(|e| {
+            let error = format!("{path}: {e}");
+            if e.unavailable() {
+                Failure::Unavailable(error)
+            } else {
+                Failure::Other(error)
+            }
+        })
     }
 }
 

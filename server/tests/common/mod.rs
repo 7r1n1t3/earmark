@@ -79,6 +79,8 @@ pub struct TestApp {
     base_url: String,
     /// The app's queue. Nothing runs it but [`TestApp::mail`] and the test.
     pub jobs: Jobs,
+    /// The queue of conversions, which only the test runs.
+    pub audio: Jobs,
     /// Stands in for the Storage Box: a folder of the test's own.
     pub storage: Arc<Storage>,
     storage_dir: TempDir,
@@ -116,6 +118,7 @@ impl TestApp {
         change(&mut state);
         let outbox = Arc::new(Outbox::default());
         let jobs = music_library::jobs(&state, outbox.clone());
+        let audio = music_library::audio_jobs(&state);
         let storage = state.storage.clone();
         let router = app(state, &web_dir).into_make_service_with_connect_info::<SocketAddr>();
         // Dies with the test's runtime.
@@ -124,6 +127,7 @@ impl TestApp {
             db: pool,
             base_url,
             jobs,
+            audio,
             storage,
             storage_dir,
             cache_dir,
