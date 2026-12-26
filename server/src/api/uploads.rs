@@ -518,8 +518,8 @@ fn base_name(filename: &str) -> &str {
         .trim()
 }
 
-/// Artist and title from a name such as `Artist - Title.flac`, as the prototype
-/// reads it. Without the dash the whole name is the title.
+/// Artist and title from a name such as `Artist - Title.flac`. Without the dash
+/// the whole name is the title.
 fn artist_and_title(filename: &str) -> (String, String) {
     let name = base_name(filename);
     let stem = [".mp3", ".flac", ".wav"]

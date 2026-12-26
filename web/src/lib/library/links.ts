@@ -1,4 +1,4 @@
-// Links out to other services, after docs/reference/prototype.html.
+// Links out to other services.
 import type { Item } from '$lib/types/Item';
 import type { Link } from '$lib/types/Link';
 

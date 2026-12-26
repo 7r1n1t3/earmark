@@ -232,7 +232,7 @@ pub struct NewLink {
     direct: Option<bool>,
 }
 
-/// The services known by name, after the prototype.
+/// The services known by name.
 pub(crate) const SERVICES: &[(&str, &str)] = &[
     ("spotify.com", "Spotify"),
     ("music.apple.com", "Apple Music"),
@@ -249,7 +249,7 @@ pub(crate) const SERVICES: &[(&str, &str)] = &[
     ("qobuz.com", "Qobuz"),
 ];
 
-/// What the address is called, after `labelFor` in the prototype.
+/// What the address is called.
 pub(crate) fn label_for(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     let is = |domain: &str| {

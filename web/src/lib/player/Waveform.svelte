@@ -1,4 +1,4 @@
-<!-- The waveform of a file, which also seeks. After the prototype. -->
+<!-- The waveform of a file, which also seeks. -->
 <script lang="ts">
   import { onMount } from 'svelte';
 
