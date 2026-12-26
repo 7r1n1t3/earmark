@@ -233,15 +233,28 @@ async fn link(
     callback(app, client, &code, &state_of(&url)).await
 }
 
-async fn unlink(app: &TestApp, client: &Client) -> Response {
+async fn unlink(app: &TestApp, client: &Client, code: &str) -> Response {
     let url = app.url("/api/me/google");
-    client.delete(url).send().await.unwrap()
+    let body = json!({ "code": code });
+    client.delete(url).json(&body).send().await.unwrap()
 }
 
-async fn set_totp_on_google(app: &TestApp, client: &Client, on: bool) -> Response {
-    let url = app.url("/api/me");
-    let body = json!({ "totp_on_google": on });
-    client.patch(url).json(&body).send().await.unwrap()
+async fn patch_me(app: &TestApp, client: &Client, body: Value) -> Response {
+    client
+        .patch(app.url("/api/me"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+}
+
+async fn turn_off(app: &TestApp, client: &Client, code: &str) -> Response {
+    let body = json!({ "totp_on_google": false, "code": code });
+    patch_me(app, client, body).await
+}
+
+async fn turn_on(app: &TestApp, client: &Client) -> Response {
+    patch_me(app, client, json!({ "totp_on_google": true })).await
 }
 
 async fn me(app: &TestApp, client: &Client) -> Value {
@@ -458,7 +471,7 @@ async fn a_google_user_is_asked_for_a_code_only_after_turning_it_on(db: PgPool) 
     assert!(signed_in(&app, &again).await);
 
     // Not without an authenticator.
-    let response = set_totp_on_google(&app, &client, true).await;
+    let response = turn_on(&app, &client).await;
     expect(response, 400, "totp_not_enrolled").await;
     assert_eq!(me(&app, &client).await["totp_on_google"], false);
 
@@ -477,7 +490,7 @@ async fn a_google_user_is_asked_for_a_code_only_after_turning_it_on(db: PgPool) 
     let to = sign_in(&app, &fake, &again, None, profile("1", "ann@x.com")).await;
     assert_eq!(to, "/");
 
-    let response = set_totp_on_google(&app, &client, true).await;
+    let response = turn_on(&app, &client).await;
     assert_eq!(response.status(), 200);
     assert_eq!(me(&app, &client).await["totp_on_google"], true);
 
@@ -493,7 +506,7 @@ async fn a_google_user_is_asked_for_a_code_only_after_turning_it_on(db: PgPool) 
     assert_eq!(response.status(), 204);
     assert!(signed_in(&app, &asked).await);
 
-    let response = set_totp_on_google(&app, &client, false).await;
+    let response = turn_off(&app, &client, &recovery[0]).await;
     assert_eq!(response.status(), 200);
     let to = sign_in(&app, &fake, &again, None, profile("1", "ann@x.com")).await;
     assert_eq!(to, "/");
@@ -537,7 +550,7 @@ async fn an_account_links_google_from_its_settings(db: PgPool) {
     assert_eq!(to, "/");
     assert_eq!(me(&app, &google).await["name"], "ann");
 
-    assert_eq!(unlink(&app, &client).await.status(), 204);
+    assert_eq!(unlink(&app, &client, &codes[3]).await.status(), 204);
     assert_eq!(me(&app, &client).await["google_linked"], false);
     let to = sign_in(&app, &fake, &app.client(), None, other).await;
     assert_eq!(to, "/login?error=invite_required");
@@ -598,7 +611,8 @@ async fn linking_is_bound_to_the_session_that_started_it(db: PgPool) {
     let anonymous = app.client();
     let response = app.post(&anonymous, "/api/me/google/link", json!({})).await;
     expect(response, 401, "not_signed_in").await;
-    expect(unlink(&app, &anonymous).await, 401, "not_signed_in").await;
+    let response = unlink(&app, &anonymous, "000000").await;
+    expect(response, 401, "not_signed_in").await;
     let client = app.member("cat@x.com").await;
     let response = client
         .post(app.url("/api/me/google/link"))
@@ -657,6 +671,107 @@ async fn an_account_without_an_authenticator_cannot_link(db: PgPool) {
     let client = google_user(&app, &fake, "ann@x.com", "1").await;
     let response = start_link(&app, &client, "000000").await;
     expect(response, 400, "totp_not_enrolled").await;
+}
+
+/// A password account with an authenticator, Google linked and asked for a
+/// code, with its secret and the recovery codes but the one linking used.
+async fn guarded_member(app: &TestApp, fake: &Fake) -> (Client, String, Vec<String>) {
+    let (client, secret, mut codes) = enrolled_member(app, "ann@x.com").await;
+    let used = codes.remove(0);
+    let to = link(app, fake, &client, &used, profile("7", "a@x.com")).await;
+    assert_eq!(to, "/settings");
+    assert_eq!(turn_on(app, &client).await.status(), 200);
+    (client, secret, codes)
+}
+
+async fn guards(app: &TestApp, client: &Client) -> (bool, bool) {
+    let body = me(app, client).await;
+    let flag = |key: &str| body[key].as_bool().unwrap();
+    (flag("google_linked"), flag("totp_on_google"))
+}
+
+#[sqlx::test]
+async fn unlinking_and_turning_the_code_off_need_an_unused_code(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let (client, secret, codes) = guarded_member(&app, &fake).await;
+
+    // Without a code.
+    let response = client.delete(app.url("/api/me/google")).send().await;
+    expect(response.unwrap(), 415, "bad_request").await;
+    let body = json!({ "totp_on_google": false, "name": "Eve" });
+    expect(patch_me(&app, &client, body).await, 422, "bad_request").await;
+    // With a wrong one. Every refusal here counts towards the ten.
+    for wrong in ["000000x", "aaaa-aaaa-aaaa-aaaa"] {
+        expect(unlink(&app, &client, wrong).await, 401, "bad_code").await;
+        let body = json!({ "totp_on_google": false, "name": "Eve", "code": wrong });
+        expect(patch_me(&app, &client, body).await, 401, "bad_code").await;
+    }
+    // With ones that linking and signing in have used.
+    let code = totp_code(&secret, now() + 30);
+    link_url(&app, &client, &code).await;
+    link_url(&app, &client, &codes[0]).await;
+    for used in [&code, &codes[0]] {
+        expect(unlink(&app, &client, used).await, 401, "bad_code").await;
+        expect(turn_off(&app, &client, used).await, 401, "bad_code").await;
+    }
+    assert_eq!(guards(&app, &client).await, (true, true));
+    assert_eq!(me(&app, &client).await["name"], "ann");
+
+    // A good one, once.
+    let body = json!({ "totp_on_google": false, "name": "Ann", "code": codes[1] });
+    assert_eq!(patch_me(&app, &client, body).await.status(), 200);
+    assert_eq!(me(&app, &client).await["name"], "Ann");
+    assert_eq!(guards(&app, &client).await, (true, false));
+    expect(unlink(&app, &client, &codes[1]).await, 401, "bad_code").await;
+    assert_eq!(unlink(&app, &client, &codes[2]).await.status(), 204);
+    assert_eq!(guards(&app, &client).await, (false, false));
+}
+
+#[sqlx::test]
+async fn other_settings_change_without_a_code(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let (client, _, codes) = guarded_member(&app, &fake).await;
+    let body = json!({ "name": "Ann", "locale": "fr", "totp_on_google": true });
+    assert_eq!(patch_me(&app, &client, body).await.status(), 200);
+    assert_eq!(turn_off(&app, &client, &codes[0]).await.status(), 200);
+    // Off already, there is nothing to guard.
+    let body = json!({ "totp_on_google": false, "name": "Bea" });
+    assert_eq!(patch_me(&app, &client, body).await.status(), 200);
+    assert_eq!(me(&app, &client).await["name"], "Bea");
+    assert_eq!(turn_on(&app, &client).await.status(), 200);
+    assert_eq!(guards(&app, &client).await, (true, true));
+}
+
+#[sqlx::test]
+async fn wrong_codes_for_removing_google_count_against_the_account(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let (client, _, codes) = guarded_member(&app, &fake).await;
+    let wrong = "aaaa-aaaa-aaaa-aaaa";
+    for _ in 0..5 {
+        expect(unlink(&app, &client, wrong).await, 401, "bad_code").await;
+        expect(turn_off(&app, &client, wrong).await, 401, "bad_code").await;
+    }
+    for code in [wrong, &codes[0]] {
+        let response = unlink(&app, &client, code).await;
+        expect(response, 429, "too_many_attempts").await;
+        let response = turn_off(&app, &client, code).await;
+        expect(response, 429, "too_many_attempts").await;
+    }
+    assert_eq!(guards(&app, &client).await, (true, true));
+}
+
+#[sqlx::test]
+async fn unlinking_needs_an_authenticator(db: PgPool) {
+    let (app, fake) = spawn(db).await;
+    let client = google_user(&app, &fake, "ann@x.com", "1").await;
+    // With a password too, as after a reset link.
+    sqlx::query("UPDATE users SET password_hash = 'x'")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let response = unlink(&app, &client, "000000").await;
+    expect(response, 400, "totp_not_enrolled").await;
+    assert_eq!(me(&app, &client).await["google_linked"], true);
 }
 
 #[sqlx::test]
@@ -757,7 +872,7 @@ async fn a_copied_cookie_gets_nothing_from_sending_its_owner_to_google(db: PgPoo
 async fn google_cannot_be_unlinked_without_a_password(db: PgPool) {
     let (app, fake) = spawn(db).await;
     let client = google_user(&app, &fake, "ann@x.com", "1").await;
-    expect(unlink(&app, &client).await, 400, "no_password").await;
+    expect(unlink(&app, &client, "000000").await, 400, "no_password").await;
     assert_eq!(me(&app, &client).await["google_linked"], true);
     // Nor can the password be tried for this account.
     let body = json!({ "email": "ann@x.com", "password": PASSWORD });
@@ -786,7 +901,8 @@ async fn without_google_configured_the_routes_do_not_exist(db: PgPool) {
     }
     let response = app.post(&client, "/api/me/google/link", json!({})).await;
     expect(response, 404, "not_found").await;
-    expect(unlink(&app, &client).await, 404, "not_found").await;
+    let response = unlink(&app, &client, "000000").await;
+    expect(response, 404, "not_found").await;
 }
 
 #[test]

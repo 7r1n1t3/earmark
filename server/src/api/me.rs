@@ -55,6 +55,8 @@ pub struct Changes {
     stream_format: Option<String>,
     /// Ask for a code after signing in with Google too.
     totp_on_google: Option<bool>,
+    /// A 2FA or recovery code, needed to turn that off.
+    code: Option<String>,
 }
 
 pub async fn get(
@@ -67,7 +69,7 @@ pub async fn get(
 pub async fn patch(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
-    ApiJson(changes): ApiJson<Changes>,
+    ApiJson(mut changes): ApiJson<Changes>,
 ) -> Result<Json<Me>, AppError> {
     let invalid = |code| Err(AppError(StatusCode::BAD_REQUEST, code));
     let name = changes.name.as_deref().map(str::trim);
@@ -88,6 +90,21 @@ pub async fn patch(
     // Asking for a code that cannot be given would lock the user out.
     if changes.totp_on_google == Some(true) && !totp::is_enrolled(&state.db, user.id).await? {
         return invalid("totp_not_enrolled");
+    }
+
+    // A stolen session must not be able to drop the code. Last of the checks,
+    // so that a refused request uses no code up.
+    if changes.totp_on_google == Some(false) {
+        if user.totp_on_google {
+            let code = changes
+                .code
+                .as_deref()
+                .ok_or(AppError(StatusCode::UNPROCESSABLE_ENTITY, "bad_request"))?;
+            totp::check_second_factor(&state, &user, code).await?;
+        } else {
+            // Not written: it may have been turned on since it was read.
+            changes.totp_on_google = None;
+        }
     }
 
     sqlx::query(

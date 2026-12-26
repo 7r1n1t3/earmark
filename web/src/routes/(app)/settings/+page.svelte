@@ -19,13 +19,18 @@
   const ENROLLING = 'enrolling';
 
   const me = $derived(session.me!);
+  // Not where there is nothing to take it for: without a password Google
+  // cannot be unlinked, and the switch is off.
+  const takesCode = $derived(!me.google_linked || me.totp_on_google || me.has_password);
 
   let name = $state(session.me!.name);
   let locale = $state(session.me!.locale);
   let format = $state(session.me!.stream_format);
   let currentPassword = $state('');
   let newPassword = $state('');
-  let linkCode = $state('');
+  // A 2FA or recovery code, for whatever in the Google section needs one.
+  let code = $state('');
+  let codeInput = $state<HTMLInputElement>();
   let google = $state(false);
   let enrolling = $state(false);
   let busy = $state(false);
@@ -108,22 +113,31 @@
   function link(event: SubmitEvent) {
     event.preventDefault();
     run('google', async () => {
-      const { url } = await api<LinkUrl>('POST', '/me/google/link', { code: linkCode });
+      const { url } = await api<LinkUrl>('POST', '/me/google/link', { code });
       location.assign(url);
     });
   }
 
-  function unlink() {
+  function unlink(event: SubmitEvent) {
+    event.preventDefault();
     run('google', async () => {
-      await api<void>('DELETE', '/me/google');
+      await api<void>('DELETE', '/me/google', { code });
+      code = '';
       adopt(await api<Me>('GET', '/me'));
     });
   }
 
   function askForCode(input: HTMLInputElement) {
+    const on = input.checked;
+    // Turning it off takes a code.
+    if (!on && !codeInput?.reportValidity()) {
+      input.checked = true;
+      return;
+    }
     run('google', async () => {
       try {
-        await change({ totp_on_google: input.checked });
+        await change({ totp_on_google: on, ...(on ? {} : { code }) });
+        if (!on) code = '';
         notice = { at: 'google', text: m.saved() };
       } catch (thrown) {
         // The box shows what the server has, not what was clicked.
@@ -215,17 +229,22 @@
     <div class="stack">
       {#if me.google_linked}
         <p class="mute">{m.google_linked()}</p>
-        <button type="button" onclick={unlink} disabled={busy}>{m.google_unlink()}</button>
-      {:else}
-        <form onsubmit={link}>
+      {/if}
+      <form onsubmit={me.google_linked ? unlink : link}>
+        {#if takesCode}
           <p class="mute">{m.totp_hint()}</p>
           <label>
             {m.code()}
-            <input bind:value={linkCode} autocomplete="one-time-code" required />
+            <input
+              bind:this={codeInput}
+              bind:value={code}
+              autocomplete="one-time-code"
+              required
+            />
           </label>
-          <button disabled={busy}>{m.google_link()}</button>
-        </form>
-      {/if}
+        {/if}
+        <button disabled={busy}>{me.google_linked ? m.google_unlink() : m.google_link()}</button>
+      </form>
       <label class="check">
         <input
           type="checkbox"

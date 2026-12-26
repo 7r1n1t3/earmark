@@ -216,8 +216,29 @@ test('Google is linked in the settings, and can be asked for a code', async ({
   await giveCode(page, authenticator);
   await expect(page).toHaveURL(`/group/${group.id}`);
 
+  // Turning the code off and unlinking each take one.
   await page.getByRole('link', { name: 'Settings' }).click();
-  await page.getByRole('button', { name: 'Unlink Google account' }).click();
+  const code = page.getByLabel('Code', { exact: true });
+  await ask.click();
+  await expect(ask).toBeChecked();
+  await code.fill('aaaa-aaaa-aaaa-aaaa');
+  await ask.click();
+  await expect(page.getByRole('alert')).toHaveText('That code is not correct.');
+  await expect(ask).toBeChecked();
+  await code.fill(recovery[1]);
+  await ask.click();
+  await expect(page.getByRole('status')).toHaveText('Saved.');
+  await expect(ask).not.toBeChecked();
+  await expect(code).toHaveValue('');
+
+  const unlink = page.getByRole('button', { name: 'Unlink Google account' });
+  await unlink.click();
+  await expect(unlink).toBeVisible();
+  await code.fill(recovery[1]);
+  await unlink.click();
+  await expect(page.getByRole('alert')).toHaveText('That code is not correct.');
+  await code.fill(recovery[2]);
+  await unlink.click();
   await expect(page.getByRole('button', { name: 'Link Google account' })).toBeVisible();
 });
 

@@ -501,15 +501,18 @@ pub async fn link(
     Ok(Json(LinkUrl { url }))
 }
 
-/// Refused without a password, which would leave no way to sign in.
+/// Refused without a password, which would leave no way to sign in. Asks for a
+/// code like [`link`]: a stolen session must not be able to remove one either.
 pub async fn unlink(
     State(state): State<AppState>,
     Provider(_): Provider,
     AuthUser(user): AuthUser,
+    ApiJson(body): ApiJson<totp::Code>,
 ) -> Result<StatusCode, AppError> {
     if user.password_hash.is_none() {
         return Err(NO_PASSWORD);
     }
+    check_second_factor(&state, &user, &body.code).await?;
     sqlx::query("DELETE FROM oauth_identities WHERE user_id = $1 AND provider = $2")
         .bind(user.id)
         .bind(PROVIDER)
